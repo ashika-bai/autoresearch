@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -118,6 +119,100 @@ class Phase1ClosedLoopTests(unittest.TestCase):
             ]
             self.assertIn("STARTED", event_types)
             self.assertIn("SUBMITTED", event_types)
+
+    # --- Registry cross-validation tests (Fix H) ---
+
+    def test_checker_with_missing_owner_plugin_blocks(self):
+        """Checker referencing non-existent owner_plugin_id must block."""
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-008")
+            # Rewrite checker_registry.json with a bogus owner_plugin_id
+            bogus = {
+                "evidence_checker": {
+                    "checker_id": "evidence_checker",
+                    "version": "1.0.0",
+                    "owner_plugin_id": "missing_plugin",
+                    "checker_type": "deterministic",
+                    "applies_to": ["claims"],
+                    "required": True,
+                    "input_schema_version": "0.6.1",
+                    "output_schema_version": "0.6.1",
+                    "timeout_seconds": 30,
+                    "retry_policy": "none",
+                    "on_execution_failure": "block",
+                }
+            }
+            (Path(tmp) / "checker_registry.json").write_text(
+                json.dumps(bogus, indent=2), encoding="utf-8"
+            )
+
+            with self.assertRaises(ValidationError) as ctx:
+                kernel.run_task(MockAgent("MockAgent", supported=True))
+            self.assertIn("owner_plugin_id", str(ctx.exception))
+
+    def test_plugin_with_empty_hooks_blocks(self):
+        """Plugin with empty hooks must block."""
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-009")
+            # Rewrite plugin_registry.json with empty hooks
+            bogus = {
+                "checker_plugin": {
+                    "plugin_id": "checker_plugin",
+                    "owner": "autoresearch",
+                    "hooks": [],
+                    "required": True,
+                    "timeout_seconds": 30,
+                    "on_execution_failure": "fail_closed",
+                }
+            }
+            (Path(tmp) / "plugin_registry.json").write_text(
+                json.dumps(bogus, indent=2), encoding="utf-8"
+            )
+
+            with self.assertRaises(ValidationError) as ctx:
+                kernel.run_task(MockAgent("MockAgent", supported=True))
+            self.assertIn("no hooks", str(ctx.exception))
+
+    def test_conflicting_failure_policies_block(self):
+        """Checker on_execution_failure=block with plugin=ignore must block."""
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-010")
+            # Rewrite plugin_registry.json with on_execution_failure=ignore
+            plugin_bogus = {
+                "checker_plugin": {
+                    "plugin_id": "checker_plugin",
+                    "owner": "autoresearch",
+                    "hooks": ["after_task_submission"],
+                    "required": True,
+                    "timeout_seconds": 30,
+                    "on_execution_failure": "ignore",
+                }
+            }
+            (Path(tmp) / "plugin_registry.json").write_text(
+                json.dumps(plugin_bogus, indent=2), encoding="utf-8"
+            )
+            # checker_registry.json already has on_execution_failure=block
+
+            with self.assertRaises(ValidationError) as ctx:
+                kernel.run_task(MockAgent("MockAgent", supported=True))
+            self.assertIn("conflicts", str(ctx.exception))
+
+    # --- Ledger offset test (Fix J) ---
+
+    def test_run_state_writes_actual_ledger_offset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-011")
+            kernel.run_task(MockAgent("MockAgent", supported=True))
+
+            run_state = json.loads(
+                (Path(tmp) / "run_state.json").read_text(encoding="utf-8")
+            )
+            self.assertGreater(
+                run_state["last_ledger_offset"], 0,
+                "last_ledger_offset must reflect actual ledger size"
+            )
+            actual_size = (Path(tmp) / "task_ledger.jsonl").stat().st_size
+            self.assertEqual(run_state["last_ledger_offset"], actual_size)
 
 
 if __name__ == "__main__":

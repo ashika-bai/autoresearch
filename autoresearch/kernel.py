@@ -44,6 +44,9 @@ class RunControllerKernel:
         self._validate_required_checkers(checker_specs, envelope.checker_ids)
         plugin_specs = self._read_plugin_registry()
         self._validate_required_plugins(plugin_specs)
+        self._validate_registry_bindings(
+            checker_specs, plugin_specs, envelope.checker_ids
+        )
 
         append_record(
             self.ledger_path,
@@ -230,22 +233,59 @@ class RunControllerKernel:
         self,
         specs: dict[str, PluginSpec],
     ) -> None:
-        for plugin_id, spec in specs.items():
-            if spec.required and plugin_id not in specs:
-                raise ValidationError(
-                    f"required plugin {plugin_id!r} not found in plugin_registry.json"
-                )
-        # Verify checker_plugin exists since it owns the evidence_checker
         if "checker_plugin" not in specs:
             raise ValidationError(
                 "required plugin 'checker_plugin' not found in plugin_registry.json"
             )
-        if not specs["checker_plugin"].required:
+        checker_plugin = specs["checker_plugin"]
+        if not checker_plugin.required:
             raise ValidationError(
                 "checker_plugin is marked required=False but is required for Phase 1"
             )
+        if not checker_plugin.hooks:
+            raise ValidationError(
+                "checker_plugin has no hooks registered"
+            )
+
+    def _validate_registry_bindings(
+        self,
+        checker_specs: dict[str, CheckerSpec],
+        plugin_specs: dict[str, PluginSpec],
+        required_checker_ids: list[str],
+    ) -> None:
+        for checker_id in required_checker_ids:
+            spec = checker_specs.get(checker_id)
+            if spec is None:
+                continue  # caught by _validate_required_checkers
+            owner_id = spec.owner_plugin_id
+            if owner_id not in plugin_specs:
+                raise ValidationError(
+                    f"checker {checker_id!r} references owner_plugin_id "
+                    f"{owner_id!r} which is not in plugin_registry.json"
+                )
+            owner = plugin_specs[owner_id]
+            if not owner.hooks:
+                raise ValidationError(
+                    f"plugin {owner_id!r} (owner of checker {checker_id!r}) "
+                    f"has no hooks registered"
+                )
+            # Blocking checker with ignore-tending plugin is inconsistent
+            if (
+                spec.on_execution_failure == "block"
+                and owner.on_execution_failure == "ignore"
+            ):
+                raise ValidationError(
+                    f"checker {checker_id!r} on_execution_failure=block "
+                    f"conflicts with owner plugin {owner_id!r} "
+                    f"on_execution_failure=ignore"
+                )
 
     def _write_run_state(self, task_status: str) -> None:
+        ledger_offset = (
+            self.ledger_path.stat().st_size
+            if self.ledger_path.exists()
+            else 0
+        )
         payload = {
             "run_id": self.run_id,
             "status": "completed" if task_status == "ACCEPTED" else "blocked",
@@ -260,7 +300,7 @@ class RunControllerKernel:
             "active_leases": [],
             "external_jobs": [],
             "last_failure_records": [],
-            "last_ledger_offset": 0,
+            "last_ledger_offset": ledger_offset,
             "updated_at": "phase1",
         }
         (self.run_dir / "run_state.json").write_text(

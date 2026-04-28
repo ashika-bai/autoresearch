@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -113,6 +114,22 @@ class ArtifactTests(unittest.TestCase):
 
             with self.assertRaises(HashMismatchError):
                 store.read_committed_json(artifact.path)
+
+    def test_relative_run_dir_commit_and_read(self):
+        """ArtifactStore with relative run_dir resolves paths correctly."""
+        original_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                os.chdir(tmp)
+                store = ArtifactStore(Path("runs/r1"))
+                staged = store.stage_json(
+                    "task-001", "claims.json", {"claims": ["claim-001"]}
+                )
+                artifact = store.commit(staged)
+                data = store.read_committed_json(artifact.path)
+                self.assertEqual(data["claims"], ["claim-001"])
+            finally:
+                os.chdir(original_cwd)
 
 
 if __name__ == "__main__":

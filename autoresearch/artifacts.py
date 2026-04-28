@@ -33,11 +33,11 @@ class StagedArtifact:
 
 class ArtifactStore:
     def __init__(self, run_dir: Path):
-        self.run_dir = run_dir
-        self.staging_dir = run_dir / "artifacts" / "staging"
-        self.committed_dir = run_dir / "artifacts" / "committed"
-        self.registry_path = run_dir / "artifact_registry.json"
-        self.protocols_path = run_dir / "protocols.jsonl"
+        self.run_dir = run_dir.resolve()
+        self.staging_dir = self.run_dir / "artifacts" / "staging"
+        self.committed_dir = self.run_dir / "artifacts" / "committed"
+        self.registry_path = self.run_dir / "artifact_registry.json"
+        self.protocols_path = self.run_dir / "protocols.jsonl"
         self.staging_dir.mkdir(parents=True, exist_ok=True)
         self.committed_dir.mkdir(parents=True, exist_ok=True)
         if not self.registry_path.exists():
