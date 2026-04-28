@@ -214,6 +214,112 @@ class Phase1ClosedLoopTests(unittest.TestCase):
             actual_size = (Path(tmp) / "task_ledger.jsonl").stat().st_size
             self.assertEqual(run_state["last_ledger_offset"], actual_size)
 
+    # --- Registry bypass test (Fix L) ---
+
+    def test_extra_required_checker_in_registry_must_be_listed(self):
+        """Required checker in registry but not in envelope must block."""
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-012")
+            # Add a second required checker to registry not in envelope
+            registry = json.loads(
+                (Path(tmp) / "checker_registry.json").read_text(encoding="utf-8")
+            )
+            registry["extra_checker"] = {
+                "checker_id": "extra_checker",
+                "version": "1.0.0",
+                "owner_plugin_id": "checker_plugin",
+                "checker_type": "deterministic",
+                "applies_to": ["claims"],
+                "required": True,
+                "input_schema_version": "0.6.1",
+                "output_schema_version": "0.6.1",
+                "timeout_seconds": 30,
+                "retry_policy": "none",
+                "on_execution_failure": "block",
+            }
+            (Path(tmp) / "checker_registry.json").write_text(
+                json.dumps(registry, indent=2), encoding="utf-8"
+            )
+
+            with self.assertRaises(ValidationError) as ctx:
+                kernel.run_task(MockAgent("MockAgent", supported=True))
+            self.assertIn("extra_checker", str(ctx.exception))
+
+    # --- Strict hook/binding tests (Fix M) ---
+
+    def test_plugin_must_hook_after_task_submission(self):
+        """Plugin hook must include 'after_task_submission'."""
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-013")
+            # Rewrite plugin_registry.json with wrong hook
+            plugin_bogus = {
+                "checker_plugin": {
+                    "plugin_id": "checker_plugin",
+                    "owner": "autoresearch",
+                    "hooks": ["some_other_hook"],
+                    "required": True,
+                    "timeout_seconds": 30,
+                    "on_execution_failure": "fail_closed",
+                }
+            }
+            (Path(tmp) / "plugin_registry.json").write_text(
+                json.dumps(plugin_bogus, indent=2), encoding="utf-8"
+            )
+
+            with self.assertRaises(ValidationError) as ctx:
+                kernel.run_task(MockAgent("MockAgent", supported=True))
+            self.assertIn("after_task_submission", str(ctx.exception))
+
+    def test_decision_uses_owner_plugin_id_from_registry(self):
+        """PluginDecision.plugin_id comes from CheckerSpec.owner_plugin_id."""
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-014")
+            # Use alt_plugin that owns evidence_checker
+            plugin_alt = {
+                "alt_plugin": {
+                    "plugin_id": "alt_plugin",
+                    "owner": "autoresearch",
+                    "hooks": ["after_task_submission"],
+                    "required": True,
+                    "timeout_seconds": 30,
+                    "on_execution_failure": "fail_closed",
+                }
+            }
+            (Path(tmp) / "plugin_registry.json").write_text(
+                json.dumps(plugin_alt, indent=2), encoding="utf-8"
+            )
+            checker_alt = {
+                "evidence_checker": {
+                    "checker_id": "evidence_checker",
+                    "version": "1.0.0",
+                    "owner_plugin_id": "alt_plugin",
+                    "checker_type": "deterministic",
+                    "applies_to": ["claims"],
+                    "required": True,
+                    "input_schema_version": "0.6.1",
+                    "output_schema_version": "0.6.1",
+                    "timeout_seconds": 30,
+                    "retry_policy": "none",
+                    "on_execution_failure": "block",
+                }
+            }
+            (Path(tmp) / "checker_registry.json").write_text(
+                json.dumps(checker_alt, indent=2), encoding="utf-8"
+            )
+
+            outcome = kernel.run_task(MockAgent("MockAgent", supported=True))
+            self.assertEqual(outcome["task_status"], "ACCEPTED")
+
+            # Verify the decision in the ledger uses alt_plugin
+            ledger = read_records(Path(tmp) / "task_ledger.jsonl")
+            decisions = [
+                r.get("decision", {})
+                for r in ledger
+                if r.get("state") == "CHECKER_VALIDATED"
+            ]
+            self.assertTrue(len(decisions) > 0)
+            self.assertEqual(decisions[0].get("plugin_id"), "alt_plugin")
+
 
 if __name__ == "__main__":
     unittest.main()

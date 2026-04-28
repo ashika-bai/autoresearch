@@ -96,7 +96,13 @@ class RunControllerKernel:
             checker_version = checker_spec.version if checker_spec else "1.0.0"
             checker_result = EvidenceChecker(checker_version).run(checker_input)
         append_checker_result(self.checker_results_path, checker_result)
-        decision = decision_from_checker(checker_result)
+        evidence_spec = checker_specs.get("evidence_checker")
+        owner_plugin_id = (
+            evidence_spec.owner_plugin_id
+            if evidence_spec
+            else "checker_plugin"
+        )
+        decision = decision_from_checker(checker_result, plugin_id=owner_plugin_id)
         append_record(
             self.ledger_path,
             {
@@ -233,19 +239,15 @@ class RunControllerKernel:
         self,
         specs: dict[str, PluginSpec],
     ) -> None:
-        if "checker_plugin" not in specs:
+        if not specs:
             raise ValidationError(
-                "required plugin 'checker_plugin' not found in plugin_registry.json"
+                "plugin_registry.json is empty"
             )
-        checker_plugin = specs["checker_plugin"]
-        if not checker_plugin.required:
-            raise ValidationError(
-                "checker_plugin is marked required=False but is required for Phase 1"
-            )
-        if not checker_plugin.hooks:
-            raise ValidationError(
-                "checker_plugin has no hooks registered"
-            )
+        for plugin_id, spec in specs.items():
+            if spec.required and not spec.hooks:
+                raise ValidationError(
+                    f"required plugin {plugin_id!r} has no hooks registered"
+                )
 
     def _validate_registry_bindings(
         self,
@@ -253,6 +255,14 @@ class RunControllerKernel:
         plugin_specs: dict[str, PluginSpec],
         required_checker_ids: list[str],
     ) -> None:
+        # Check that every required=True checker in the registry is listed
+        for checker_id, spec in checker_specs.items():
+            if spec.required and checker_id not in required_checker_ids:
+                raise ValidationError(
+                    f"required checker {checker_id!r} in checker_registry.json "
+                    f"is not listed in envelope checker_ids"
+                )
+
         for checker_id in required_checker_ids:
             spec = checker_specs.get(checker_id)
             if spec is None:
@@ -269,7 +279,11 @@ class RunControllerKernel:
                     f"plugin {owner_id!r} (owner of checker {checker_id!r}) "
                     f"has no hooks registered"
                 )
-            # Blocking checker with ignore-tending plugin is inconsistent
+            if "after_task_submission" not in owner.hooks:
+                raise ValidationError(
+                    f"plugin {owner_id!r} (owner of checker {checker_id!r}) "
+                    f"must register hook 'after_task_submission'"
+                )
             if (
                 spec.on_execution_failure == "block"
                 and owner.on_execution_failure == "ignore"

@@ -44,8 +44,20 @@ class ArtifactStore:
             self.registry_path.write_text("{}", encoding="utf-8")
 
     def stage_json(self, task_id: str, filename: str, payload: dict[str, Any]) -> StagedArtifact:
+        if ".." in filename or "/" in filename or "\\" in filename:
+            raise ValueError(
+                f"filename {filename!r} contains path traversal characters"
+            )
+        if ".." in task_id or "/" in task_id or "\\" in task_id:
+            raise ValueError(
+                f"task_id {task_id!r} contains path traversal characters"
+            )
         artifact_id = f"{task_id}:{filename}"
-        path = self.staging_dir / task_id / filename
+        path = (self.staging_dir / task_id / filename).resolve()
+        if self.staging_dir not in path.parents and path != self.staging_dir:
+            raise ValueError(
+                f"staged path {path} escapes staging directory {self.staging_dir}"
+            )
         path.parent.mkdir(parents=True, exist_ok=True)
         text = json.dumps(payload, sort_keys=True, indent=2)
         path.write_text(text, encoding="utf-8")
@@ -61,7 +73,11 @@ class ArtifactStore:
         return staged
 
     def commit(self, staged: StagedArtifact) -> Artifact:
-        source = Path(staged.path)
+        source = Path(staged.path).resolve()
+        if self.staging_dir not in source.parents and source != self.staging_dir:
+            raise ValueError(
+                f"commit source {source} is not under staging directory"
+            )
         text = source.read_text(encoding="utf-8")
         digest = sha256_text(text)
 

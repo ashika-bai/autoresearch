@@ -131,6 +131,33 @@ class ArtifactTests(unittest.TestCase):
             finally:
                 os.chdir(original_cwd)
 
+    def test_stage_json_rejects_parent_traversal_in_filename(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ArtifactStore(Path(tmp))
+            with self.assertRaises(ValueError):
+                store.stage_json(
+                    "task-001", "../../../run_manifest.md",
+                    {"claims": ["claim-001"]},
+                )
+
+    def test_stage_json_rejects_slash_in_filename(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ArtifactStore(Path(tmp))
+            with self.assertRaises(ValueError):
+                store.stage_json(
+                    "task-001", "subdir/claims.json",
+                    {"claims": ["claim-001"]},
+                )
+
+    def test_stage_json_rejects_traversal_in_task_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ArtifactStore(Path(tmp))
+            with self.assertRaises(ValueError):
+                store.stage_json(
+                    "../task-001", "claims.json",
+                    {"claims": ["claim-001"]},
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -102,7 +102,10 @@ class EvidenceChecker:
         )
 
 
-def decision_from_checker(result: CheckerResult) -> PluginDecision:
+def decision_from_checker(
+    result: CheckerResult,
+    plugin_id: str = "checker_plugin",
+) -> PluginDecision:
     if (
         result.finding_status in {"blocking", "critical"}
         or result.execution_status != "completed"
@@ -111,7 +114,7 @@ def decision_from_checker(result: CheckerResult) -> PluginDecision:
     else:
         decision = "pass"
     return PluginDecision(
-        plugin_id="checker_plugin",
+        plugin_id=plugin_id,
         hook="after_task_submission",
         run_id=result.run_id,
         task_id=result.task_id,
