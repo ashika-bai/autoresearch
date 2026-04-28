@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 - 2026-04-28
+
+- Add Operational Recovery Contract covering runtime failure attribution, task leases, idempotency keys, artifact commit protocol, external job records, and read-only diagnostics.
+- Add `RuntimeFailureRecord` to distinguish RunController restart or crash from agent lease expiry, agent process loss, external job loss, and artifact commit interruption.
+- Add `TaskLease`, `IdempotencyKey`, and `ArtifactCommitProtocol` for safe retry and atomic artifact visibility.
+- Add `ExternalJobRecord` with submission-time `resume_command`; recovery cannot reconstruct resume commands from current context.
+- Add read-only `autoresearch verify-run` diagnostics and `RecoveryReport`.
+- Extend review packets, reliability gates, prompt rules, and documentation checks for operational recovery.
+
 ## 0.4.0 - 2026-04-28
 
 - Add budget exhaustion governance through `BudgetState`, `BUDGET_EXHAUSTED`, `budget_state.json`, and budget gate checks.

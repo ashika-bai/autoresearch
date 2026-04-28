@@ -44,8 +44,22 @@ State the recommended decision and alternatives.
 | active_tasks |  |
 | blocked_tasks |  |
 | budget_status |  |
+| active_leases |  |
+| external_jobs |  |
+| latest_recovery_status |  |
 | open_routed_signals |  |
 | unresolved_critical_findings |  |
+
+## Operational Recovery
+
+| Check | Status | Evidence | Recommended Action |
+| --- | --- | --- | --- |
+| RunController restart vs agent failure |  |  |  |
+| Task leases |  |  |  |
+| Idempotency keys |  |  |  |
+| Artifact commit state |  |  |  |
+| External job resume records |  |  |  |
+| verify-run report |  |  |  |
 
 ## Budget
 

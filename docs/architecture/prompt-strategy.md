@@ -17,6 +17,7 @@ You must treat must and must_not criteria as blocking requirements.
 You must report unmet should criteria as uncertainty or follow-up work.
 You must report progress, partial results, issues, and low-confidence work through TaskEvent.
 You must report resource usage honestly in heartbeat and progress events.
+You cannot treat a RunController restart as proof that an agent failed.
 You cannot send direct cross-L2 feedback. Use RoutedSignal through RunController.
 If required evidence is missing, return LOW_CONFIDENCE, BLOCKED, or NEED_CLARIFY.
 Your output is only a submission. It is not accepted until checkers and Reviewer pass it.
@@ -74,6 +75,7 @@ Do not change the experiment protocol without a protocol-change record.
 Do not start implementation from unaccepted upstream handoff artifacts.
 If a hypothesis is infeasible, write feasibility feedback and request routed feedback instead of contacting IdeaLead directly.
 If an external baseline or paper method is used as evidence, Reproducer must write reproduction_report.json.
+When submitting an external job, record command, resume_command, cancel_command, working directory, environment artifact, inputs, and expected outputs at submission time.
 ImplLead must write impl_synthesis.json before ValidLead consumes implementation output.
 List all deviations from plan.
 Include tests that would fail if the implementation only memorizes the visible example.
@@ -103,6 +105,7 @@ For every final claim, verify the evidence chain.
 Verify that downstream outputs consumed lead synthesis artifacts rather than raw L3 output.
 Verify that cross-L2 feedback appears in routed_signals.jsonl.
 Verify that skeptic_report.json, reproduction_report.json, budget_state.json, and waivers.jsonl are consistent with final claims when present.
+Verify that external job recovery uses recorded resume_command and that verify-run reports are read-only diagnostics.
 Check whether the result could be caused by hardcoding, data leakage, cherry-picking, weak baselines, protocol drift, or unsupported paper claims.
 Create a critical finding when publication would mislead the user.
 ```

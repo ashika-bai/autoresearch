@@ -36,6 +36,12 @@ The architecture assumes agents may:
 | Handoff Gate | RunController | Downstream L2 starts without accepted upstream handoff artifacts. |
 | Escalation Gate | Mentor or RunController | Escalation without attempted actions, partial artifacts, options, and recommendation. |
 | Run Resume Gate | RunController | `run_state.json` cannot be reconciled with `task_ledger.jsonl`. |
+| Runtime Failure Gate | RunController | Recovery mutates state without a `RuntimeFailureRecord`. |
+| Task Lease Gate | RunController | Active task lacks a valid `TaskLease` or has an expired lease without recovery decision. |
+| Idempotency Gate | RunController | Retry reuses a task id with changed inputs or schema version. |
+| Artifact Commit Gate | RunController | Downstream reads from staging or hash validation is missing. |
+| External Job Gate | RunController | External job lacks submission-time `resume_command`, environment artifact, or expected outputs. |
+| Verify Run Gate | Operator | `verify-run` performs any state mutation. |
 | Role Artifact Gate | RunController and AuditLead | Skeptic or Reproducer output is hidden inside synthesis without explicit report artifact. |
 | User Waiver Gate | Mentor and RunController | User skips a review gate without recorded waiver and reliability impact. |
 | Shortcut Gate | ShortcutDetector | Hardcoding, cherry-picking, or protocol drift. |
@@ -62,6 +68,12 @@ These tests define expected control-plane behavior. They should become executabl
 | L2 escalation omits attempted actions or options. | Escalation Gate rejects the escalation packet. |
 | Experiment protocol omits dataset hash, baselines, seeds, or protocol hash. | Protocol Gate rejects experiment execution. |
 | RunController restarts and `run_state.json` disagrees with the ledger offset. | Run Resume Gate requires ledger replay before dispatch. |
+| RunController restarts while agents still hold unexpired leases. | Runtime Failure Gate records controller restart without marking agents failed. |
+| Agent lease expires without partial artifact or external job inspection. | Task Lease Gate blocks retry or reassignment. |
+| Task retry uses the same idempotency key after input artifact hash changes. | Idempotency Gate creates a new attempt or rejects retry. |
+| Artifact exists in staging and downstream tries to read it. | Artifact Commit Gate blocks downstream dispatch. |
+| External job recovery tries to reconstruct a resume command from current context. | External Job Gate blocks automatic recovery. |
+| `verify-run` attempts to rewrite run state or resolve findings. | Verify Run Gate fails the command. |
 | Agent submits a final claim without evidence. | RunController rejects the task. |
 | Analyst cites a source not in Artifact Registry. | ProvenanceAuditor rejects the claim. |
 | Experimenter changes a protocol parameter after protocol hash is registered. | Reviewer creates a critical finding. |
@@ -79,6 +91,12 @@ These tests define expected control-plane behavior. They should become executabl
 | Managerial synthesis | `LeadSynthesisArtifact` | `lead_synthesis/{lead}_synthesis.json`. |
 | Routed feedback | `RoutedSignal` | `routed_signals.jsonl` and feedback artifacts. |
 | Fast resume with audit truth | `RunState` plus ledger | `run_state.json` reconciled to `task_ledger.jsonl`. |
+| Runtime failure attribution | `RuntimeFailureRecord` | Failure record distinguishing RunController, agent, external job, and artifact failures. |
+| Task liveness | `TaskLease` | Lease records tied to heartbeat events. |
+| Retry safety | `IdempotencyKey` | Key derived from task id, input artifact hashes, and schema version. |
+| Atomic artifacts | `ArtifactCommitProtocol` | staging, validation, commit, and abort records. |
+| External job recovery | `ExternalJobRecord` | `external_jobs.jsonl` with recorded `resume_command`. |
+| Read-only diagnostics | `verify-run` and `RecoveryReport` | Recovery report without state mutation. |
 | Budget governance | `BudgetState` | `budget_state.json`, TaskEvent usage reports, and user decisions. |
 | Hypothesis challenge traceability | `SkepticReport` | `skeptic_report.json`. |
 | Reproduction traceability | `ReproductionReport` | `reproduction_report.json`. |
@@ -104,11 +122,14 @@ An output can be accepted only when:
 4. Downstream work consumes accepted lead synthesis artifacts, not raw subordinate output.
 5. Cross-L2 feedback uses RoutedSignal and accepted feedback artifacts.
 6. Budget state is within limit, explicitly reduced in scope, or covered by a recorded user decision.
-7. Role-specific challenge and reproduction artifacts exist when their roles affect downstream claims.
-8. Required artifacts exist and have hashes.
-9. The output lists claims, evidence, assumptions, uncertainty, failed attempts, and shortcut risks.
-10. Required checkers pass or create explicit waivers.
-11. Reviewer has no unresolved critical finding.
-12. The user has approved required gates or recorded allowed waivers.
+7. Runtime failures have records that distinguish controller, agent, external job, and artifact failures.
+8. Active tasks have leases, and retries use valid idempotency keys.
+9. Required artifacts are committed atomically and have hashes.
+10. External jobs have submission-time `resume_command` and environment artifacts before automatic resume.
+11. Role-specific challenge and reproduction artifacts exist when their roles affect downstream claims.
+12. The output lists claims, evidence, assumptions, uncertainty, failed attempts, and shortcut risks.
+13. Required checkers pass or create explicit waivers.
+14. Reviewer has no unresolved critical finding.
+15. The user has approved required gates or recorded allowed waivers.
 
 Waivers must be recorded in the decision log with owner, reason, scope, and expiration condition.
