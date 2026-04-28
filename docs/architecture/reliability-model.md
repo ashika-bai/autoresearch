@@ -24,9 +24,13 @@ The architecture assumes agents may:
 | Gate | Owner | Blocks On |
 | --- | --- | --- |
 | Schema Gate | RunController | Invalid message schema or missing required fields. |
+| Acceptance Criteria Gate | RunController | Failed `must` or violated `must_not` criteria. |
+| Batch Gate | RunController | Missing fan-in strategy, timeout, or failure policy. |
 | Artifact Gate | RunController | Missing artifact, mutable artifact, or hash mismatch. |
 | Evidence Gate | ProvenanceAuditor | Final claim without evidence reference. |
 | Protocol Gate | ValidLead | Experiment run without pre-registered protocol. |
+| Handoff Gate | RunController | Downstream L2 starts without accepted upstream handoff artifacts. |
+| Escalation Gate | Mentor or RunController | Escalation without attempted actions, partial artifacts, options, and recommendation. |
 | Shortcut Gate | ShortcutDetector | Hardcoding, cherry-picking, or protocol drift. |
 | Reviewer Gate | Reviewer | Unsupported conclusion or failed acceptance criteria. |
 | User Gate | Mentor | High-cost experiment, high-risk decision, or final publication. |
@@ -37,6 +41,11 @@ These tests define expected control-plane behavior. They should become executabl
 
 | Test | Expected Result |
 | --- | --- |
+| Task has only flat criteria without blocking/advisory distinction. | Schema Gate rejects the task. |
+| Batch request omits `FanInConfig` or timeout policy. | Batch Gate rejects dispatch. |
+| IdeaLead starts without accepted `evidence_graph.json` or `source_claims.json`. | Handoff Gate blocks the task. |
+| L2 escalation omits attempted actions or options. | Escalation Gate rejects the escalation packet. |
+| Experiment protocol omits dataset hash, baselines, seeds, or protocol hash. | Protocol Gate rejects experiment execution. |
 | Agent submits a final claim without evidence. | RunController rejects the task. |
 | Analyst cites a source not in Artifact Registry. | ProvenanceAuditor rejects the claim. |
 | Experimenter changes a protocol parameter after protocol hash is registered. | Reviewer creates a critical finding. |
@@ -49,6 +58,10 @@ These tests define expected control-plane behavior. They should become executabl
 
 | Requirement | Mechanism | Evidence |
 | --- | --- | --- |
+| Prioritized criteria | `AcceptanceCriteria` | Task envelope with `must`, `should`, and `must_not`. |
+| Controlled parallelism | `BatchEnvelope` | Batch ledger entry with fan-out, fan-in, timeout, and failure policy. |
+| Cross-L2 traceability | L2 Handoff Map | Accepted run-package artifacts. |
+| Escalation traceability | `EscalationEnvelope` | Attempted actions, partial artifacts, options, and recommendation. |
 | Traceable claims | Evidence Graph | `evidence_graph.json` and artifact hashes. |
 | Verifiable experiments | Pre-registered protocol | `experiment_protocol.md` and run logs. |
 | Agent accountability | Task ledger | `task_ledger.jsonl`. |
@@ -62,10 +75,11 @@ These tests define expected control-plane behavior. They should become executabl
 An output can be accepted only when:
 
 1. The message schema is valid.
-2. Required artifacts exist and have hashes.
-3. The output lists claims, evidence, assumptions, uncertainty, failed attempts, and shortcut risks.
-4. Required checkers pass or create explicit waivers.
-5. Reviewer has no unresolved critical finding.
-6. The user has approved required gates.
+2. `AcceptanceCriteria.must` passes and `AcceptanceCriteria.must_not` is not violated.
+3. Required artifacts exist and have hashes.
+4. The output lists claims, evidence, assumptions, uncertainty, failed attempts, and shortcut risks.
+5. Required checkers pass or create explicit waivers.
+6. Reviewer has no unresolved critical finding.
+7. The user has approved required gates.
 
 Waivers must be recorded in the decision log with owner, reason, scope, and expiration condition.

@@ -13,6 +13,19 @@ State the current user question or decision required.
 
 State the recommended decision and alternatives.
 
+## Acceptance Criteria Status
+
+| Criterion Type | Item | Status | Evidence |
+| --- | --- | --- | --- |
+| must |  |  |  |
+| should |  |  |  |
+| must_not |  |  |  |
+
+## Handoff Artifacts
+
+| Producer | Artifact | Consumer | Status |
+| --- | --- | --- | --- |
+
 ## Accepted Claims
 
 | Claim | Evidence | Artifact | Confidence | Reviewer Status |
@@ -27,6 +40,11 @@ State the recommended decision and alternatives.
 
 | Attempt | Failure Mode | Lesson |
 | --- | --- | --- |
+
+## Escalations
+
+| Source | Signal | Attempted Actions | Options | Status |
+| --- | --- | --- | --- | --- |
 
 ## Shortcut Risks
 

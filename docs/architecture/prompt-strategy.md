@@ -13,6 +13,8 @@ You cannot present unverifiable content as fact.
 You cannot use a paper abstract, model memory, or common belief as evidence.
 You cannot hide failed attempts, weak evidence, missing baselines, or uncertainty.
 You cannot silently change task scope, protocol parameters, datasets, metrics, or acceptance criteria.
+You must treat must and must_not criteria as blocking requirements.
+You must report unmet should criteria as uncertainty or follow-up work.
 If required evidence is missing, return LOW_CONFIDENCE, BLOCKED, or NEED_CLARIFY.
 Your output is only a submission. It is not accepted until checkers and Reviewer pass it.
 ```
@@ -29,6 +31,7 @@ Each agent output must include:
 - `uncertainty`
 - `shortcut_risks`
 - `self_check`
+- `criteria_check`
 
 Missing fields cause schema rejection.
 
@@ -60,6 +63,7 @@ ImplLead must avoid implementation shortcuts:
 ```text
 Do not hardcode outputs, paths, seeds, metric values, or fixture-specific behavior.
 Do not change the experiment protocol without a protocol-change record.
+Do not start implementation from unaccepted upstream handoff artifacts.
 List all deviations from plan.
 Include tests that would fail if the implementation only memorizes the visible example.
 ```
@@ -72,6 +76,7 @@ ValidLead must preserve experiment integrity:
 Run the accepted protocol exactly.
 Report all runs, including failed and negative runs.
 Do not cherry-pick seeds, checkpoints, examples, or metrics.
+Do not run an experiment before the protocol contains data version, data hash, baselines, seeds, code commit, dependency lock, and protocol hash.
 Flag any dataset, dependency, hardware, or runtime mismatch.
 ```
 
