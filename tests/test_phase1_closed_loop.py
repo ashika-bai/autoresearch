@@ -30,6 +30,14 @@ class Phase1ClosedLoopTests(unittest.TestCase):
             report = (Path(tmp) / "final_report.md").read_text(encoding="utf-8")
             self.assertNotIn("claim-001", report)
 
+    def test_staged_artifact_read_is_blocked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-003")
+            staged = kernel.store.stage_json("task-001", "claims.json", {"claims": ["claim-001"]})
+
+            with self.assertRaises(Exception):
+                kernel.store.read_committed_json(staged.path)
+
 
 if __name__ == "__main__":
     unittest.main()
