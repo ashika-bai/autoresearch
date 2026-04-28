@@ -13,3 +13,4 @@ build/
 runs/
 artifacts/
 *.log
+.worktrees/
