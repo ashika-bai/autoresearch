@@ -71,6 +71,35 @@ class ArtifactTests(unittest.TestCase):
             self.assertIn("validated", statuses)
             self.assertIn("committed", statuses)
 
+    def test_read_rejects_non_committed_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ArtifactStore(Path(tmp))
+            # Write an arbitrary JSON file outside committed dir
+            arbitrary = Path(tmp) / "run_manifest.md"
+            arbitrary.write_text('{"key": "value"}', encoding="utf-8")
+
+            with self.assertRaises(StagingReadError):
+                store.read_committed_json(str(arbitrary))
+
+    def test_read_rejects_unregistered_committed_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ArtifactStore(Path(tmp))
+            # Commit a real artifact so registry exists
+            staged = store.stage_json(
+                "task-001", "claims.json", {"claims": ["claim-001"]}
+            )
+            store.commit(staged)
+
+            # Create a file in committed dir that's not in the registry
+            unregistered = (
+                Path(tmp) / "artifacts" / "committed" / "unregistered.json"
+            )
+            unregistered.parent.mkdir(parents=True, exist_ok=True)
+            unregistered.write_text('{"fake": true}', encoding="utf-8")
+
+            with self.assertRaises(StagingReadError):
+                store.read_committed_json(str(unregistered))
+
 
 if __name__ == "__main__":
     unittest.main()

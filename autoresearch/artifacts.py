@@ -107,10 +107,22 @@ class ArtifactStore:
         return artifact
 
     def read_committed_json(self, path: str) -> dict[str, Any]:
-        artifact_path = Path(path)
+        artifact_path = Path(path).resolve()
         if self.staging_dir in artifact_path.parents:
             raise StagingReadError(
                 f"downstream read from staging is blocked: {path}"
+            )
+        if self.committed_dir not in artifact_path.parents:
+            raise StagingReadError(
+                f"downstream read from non-committed path is blocked: {path}"
+            )
+        registry = self._read_registry()
+        registered_paths = {
+            str(Path(entry["path"]).resolve()) for entry in registry.values()
+        }
+        if str(artifact_path) not in registered_paths:
+            raise StagingReadError(
+                f"downstream read from unregistered artifact is blocked: {path}"
             )
         return json.loads(artifact_path.read_text(encoding="utf-8"))
 

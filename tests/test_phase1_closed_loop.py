@@ -5,11 +5,8 @@ from pathlib import Path
 from autoresearch.agents import MockAgent
 from autoresearch.kernel import RunControllerKernel
 from autoresearch.ledger import read_records
-from autoresearch.plugins import EvidenceChecker, decision_from_checker
-from autoresearch.schemas import (
-    AcceptanceCriteria,
-    CheckerInput,
-)
+from autoresearch.plugins import EvidenceChecker
+from autoresearch.schemas import ValidationError
 
 
 class Phase1ClosedLoopTests(unittest.TestCase):
@@ -47,31 +44,47 @@ class Phase1ClosedLoopTests(unittest.TestCase):
             with self.assertRaises(Exception):
                 kernel.store.read_committed_json(staged.path)
 
-    def test_checker_execution_failure_blocks_acceptance(self):
-        """Scenario 3: required checker execution failure with block policy."""
-        checker = EvidenceChecker(version="1.0.0", fail_execution=True)
-        result = checker.run(
-            CheckerInput(
-                checker_id="evidence_checker",
-                run_id="run-004",
-                task_id="task-001",
-                phase="phase1",
-                input_artifacts=[],
-                produced_artifacts=["task-001:claims.json"],
-                evidence_ids=["task-001:claims.json"],
-                claims=["claim-001"],
-                acceptance_criteria=AcceptanceCriteria(
-                    must=["claim has evidence"],
-                    should=[],
-                    must_not=["publish unsupported claim"],
-                ),
-                protocol_id=None,
-                source_task_event_ids=["event-001"],
+    def test_checker_execution_failure_blocks_through_kernel(self):
+        """Scenario 3: failing checker injected into kernel blocks acceptance."""
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-006")
+            outcome = kernel.run_task(
+                MockAgent("MockAgent", supported=True),
+                checker=EvidenceChecker("1.0.0", fail_execution=True),
             )
-        )
-        self.assertEqual(result.execution_status, "failed")
-        decision = decision_from_checker(result)
-        self.assertEqual(decision.decision, "block")
+
+            self.assertEqual(outcome["task_status"], "REJECTED")
+
+            # Verify failed checker result written to checker_results.jsonl
+            checker_results = read_records(
+                Path(tmp) / "checker_results.jsonl"
+            )
+            self.assertTrue(len(checker_results) > 0)
+            self.assertEqual(
+                checker_results[0]["execution_status"], "failed"
+            )
+
+            # Verify block decision in task ledger
+            task_ledger = read_records(Path(tmp) / "task_ledger.jsonl")
+            decisions = [
+                r.get("decision", {}).get("decision")
+                for r in task_ledger
+                if r.get("state") == "CHECKER_VALIDATED"
+            ]
+            self.assertIn("block", decisions)
+
+            # Verify REJECTED in ledger
+            states = [r.get("state") for r in task_ledger]
+            self.assertIn("REJECTED", states)
+
+    def test_missing_plugin_registry_blocks_run(self):
+        """Plugin Registry Gate: missing plugin_registry.json blocks the run."""
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-007")
+            (Path(tmp) / "plugin_registry.json").unlink()
+
+            with self.assertRaises(ValidationError):
+                kernel.run_task(MockAgent("MockAgent", supported=True))
 
     def test_task_events_recorded_in_ledger(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -32,7 +32,11 @@ class RunControllerKernel:
         self.store = ArtifactStore(run_dir)
         self._write_bootstrap_files()
 
-    def run_task(self, agent: MockAgent) -> dict[str, str]:
+    def run_task(
+        self,
+        agent: MockAgent,
+        checker: EvidenceChecker | None = None,
+    ) -> dict[str, str]:
         envelope = self._message_envelope(agent.agent_id)
         append_record(
             self.ledger_path,
@@ -61,9 +65,11 @@ class RunControllerKernel:
 
         committed = [self.store.commit(item) for item in staged]
 
-        # Validate required checkers from registry
+        # Validate required checkers and plugins from registries
         checker_specs = self._read_checker_registry()
         self._validate_required_checkers(checker_specs, envelope.checker_ids)
+        plugin_specs = self._read_plugin_registry()
+        self._validate_required_plugins(plugin_specs)
 
         checker_input = CheckerInput(
             checker_id="evidence_checker",
@@ -79,9 +85,12 @@ class RunControllerKernel:
             source_task_event_ids=result.task_event_ids,
         )
 
-        checker_spec = checker_specs.get("evidence_checker")
-        checker_version = checker_spec.version if checker_spec else "1.0.0"
-        checker_result = EvidenceChecker(checker_version).run(checker_input)
+        if checker is not None:
+            checker_result = checker.run(checker_input)
+        else:
+            checker_spec = checker_specs.get("evidence_checker")
+            checker_version = checker_spec.version if checker_spec else "1.0.0"
+            checker_result = EvidenceChecker(checker_version).run(checker_input)
         append_checker_result(self.checker_results_path, checker_result)
         decision = decision_from_checker(checker_result)
         append_record(
@@ -194,11 +203,46 @@ class RunControllerKernel:
 
     def _read_checker_registry(self) -> dict[str, CheckerSpec]:
         registry_path = self.run_dir / "checker_registry.json"
+        if not registry_path.exists():
+            raise ValidationError(
+                "checker_registry.json is missing"
+            )
         raw = json.loads(registry_path.read_text(encoding="utf-8"))
         return {
             checker_id: CheckerSpec.from_dict(spec)
             for checker_id, spec in raw.items()
         }
+
+    def _read_plugin_registry(self) -> dict[str, PluginSpec]:
+        registry_path = self.run_dir / "plugin_registry.json"
+        if not registry_path.exists():
+            raise ValidationError(
+                "plugin_registry.json is missing"
+            )
+        raw = json.loads(registry_path.read_text(encoding="utf-8"))
+        return {
+            plugin_id: PluginSpec.from_dict(spec)
+            for plugin_id, spec in raw.items()
+        }
+
+    def _validate_required_plugins(
+        self,
+        specs: dict[str, PluginSpec],
+    ) -> None:
+        for plugin_id, spec in specs.items():
+            if spec.required and plugin_id not in specs:
+                raise ValidationError(
+                    f"required plugin {plugin_id!r} not found in plugin_registry.json"
+                )
+        # Verify checker_plugin exists since it owns the evidence_checker
+        if "checker_plugin" not in specs:
+            raise ValidationError(
+                "required plugin 'checker_plugin' not found in plugin_registry.json"
+            )
+        if not specs["checker_plugin"].required:
+            raise ValidationError(
+                "checker_plugin is marked required=False but is required for Phase 1"
+            )
 
     def _write_run_state(self, task_status: str) -> None:
         payload = {
