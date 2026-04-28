@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from autoresearch.schemas import Artifact
+
+
+class StagingReadError(RuntimeError):
+    pass
+
+
+def sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class StagedArtifact:
+    artifact_id: str
+    path: str
+    expected_sha256: str
+    produced_by_task: str
+
+
+class ArtifactStore:
+    def __init__(self, run_dir: Path):
+        self.run_dir = run_dir
+        self.staging_dir = run_dir / "artifacts" / "staging"
+        self.committed_dir = run_dir / "artifacts" / "committed"
+        self.registry_path = run_dir / "artifact_registry.json"
+        self.staging_dir.mkdir(parents=True, exist_ok=True)
+        self.committed_dir.mkdir(parents=True, exist_ok=True)
+        if not self.registry_path.exists():
+            self.registry_path.write_text("{}", encoding="utf-8")
+
+    def stage_json(self, task_id: str, filename: str, payload: dict[str, Any]) -> StagedArtifact:
+        artifact_id = f"{task_id}:{filename}"
+        path = self.staging_dir / task_id / filename
+        path.parent.mkdir(parents=True, exist_ok=True)
+        text = json.dumps(payload, sort_keys=True, indent=2)
+        path.write_text(text, encoding="utf-8")
+        return StagedArtifact(
+            artifact_id=artifact_id,
+            path=str(path),
+            expected_sha256=sha256_text(text),
+            produced_by_task=task_id,
+        )
+
+    def commit(self, artifact_id: str) -> Artifact:
+        registry = self._read_registry()
+        task_id, filename = artifact_id.split(":", 1)
+        source = self.staging_dir / task_id / filename
+        text = source.read_text(encoding="utf-8")
+        digest = sha256_text(text)
+        destination = self.committed_dir / task_id / filename
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, destination)
+        artifact = Artifact(
+            artifact_id=artifact_id,
+            path=str(destination),
+            sha256=digest,
+            produced_by_task=task_id,
+            created_at="phase1",
+            immutable=True,
+        )
+        registry[artifact_id] = artifact.to_dict()
+        self.registry_path.write_text(json.dumps(registry, sort_keys=True, indent=2), encoding="utf-8")
+        return artifact
+
+    def read_committed_json(self, path: str) -> dict[str, Any]:
+        artifact_path = Path(path)
+        if self.staging_dir in artifact_path.parents:
+            raise StagingReadError(f"downstream read from staging is blocked: {path}")
+        return json.loads(artifact_path.read_text(encoding="utf-8"))
+
+    def _read_registry(self) -> dict[str, Any]:
+        return json.loads(self.registry_path.read_text(encoding="utf-8"))
