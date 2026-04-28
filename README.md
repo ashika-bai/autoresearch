@@ -28,6 +28,12 @@ Run the documentation gate before committing:
 python3 scripts/check_docs.py
 ```
 
+Run the Phase 1 test suite:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
 ## Version
 
 The project version is stored in `VERSION`. Changes are recorded in `CHANGELOG.md`.

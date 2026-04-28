@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0 - 2026-04-28
+
+- Add Phase 1 minimal closed-loop runtime with deterministic mock agent.
+- Add RunController kernel for one-task dispatch, artifact commit, checker validation, and acceptance.
+- Add deterministic evidence checker and final report gating.
+- Add Phase 1 unit and integration tests.
+
 ## 0.5.0 - 2026-04-28
 
 - Add Operational Recovery Contract covering runtime failure attribution, task leases, idempotency keys, artifact commit protocol, external job records, and read-only diagnostics.
