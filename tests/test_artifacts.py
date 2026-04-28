@@ -100,6 +100,20 @@ class ArtifactTests(unittest.TestCase):
             with self.assertRaises(StagingReadError):
                 store.read_committed_json(str(unregistered))
 
+    def test_read_rejects_tampered_committed_artifact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ArtifactStore(Path(tmp))
+            staged = store.stage_json(
+                "task-001", "claims.json", {"claims": ["claim-001"]}
+            )
+            artifact = store.commit(staged)
+
+            # Tamper with the committed file
+            Path(artifact.path).write_text('{"tampered": true}', encoding="utf-8")
+
+            with self.assertRaises(HashMismatchError):
+                store.read_committed_json(artifact.path)
+
 
 if __name__ == "__main__":
     unittest.main()

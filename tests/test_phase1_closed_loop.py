@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -78,13 +79,31 @@ class Phase1ClosedLoopTests(unittest.TestCase):
             self.assertIn("REJECTED", states)
 
     def test_missing_plugin_registry_blocks_run(self):
-        """Plugin Registry Gate: missing plugin_registry.json blocks the run."""
+        """Plugin Registry Gate: missing plugin_registry.json blocks before dispatch."""
         with tempfile.TemporaryDirectory() as tmp:
             kernel = RunControllerKernel(Path(tmp), run_id="run-007")
             (Path(tmp) / "plugin_registry.json").unlink()
 
             with self.assertRaises(ValidationError):
                 kernel.run_task(MockAgent("MockAgent", supported=True))
+
+            # Verify no ledger entries were written (gate blocked before dispatch)
+            ledger = read_records(Path(tmp) / "task_ledger.jsonl")
+            self.assertEqual(
+                len(ledger), 0,
+                "plugin gate must block before DISPATCHED is written"
+            )
+            # Verify no artifacts were committed
+            registry_path = Path(tmp) / "artifact_registry.json"
+            registry = (
+                json.loads(registry_path.read_text(encoding="utf-8"))
+                if registry_path.exists()
+                else {}
+            )
+            self.assertEqual(
+                len(registry), 0,
+                "plugin gate must block before artifact commit"
+            )
 
     def test_task_events_recorded_in_ledger(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -116,15 +116,29 @@ class ArtifactStore:
             raise StagingReadError(
                 f"downstream read from non-committed path is blocked: {path}"
             )
+
+        # Find the registered entry for this path
         registry = self._read_registry()
-        registered_paths = {
-            str(Path(entry["path"]).resolve()) for entry in registry.values()
-        }
-        if str(artifact_path) not in registered_paths:
+        registered_entry = None
+        for entry in registry.values():
+            if str(Path(entry["path"]).resolve()) == str(artifact_path):
+                registered_entry = entry
+                break
+
+        if registered_entry is None:
             raise StagingReadError(
                 f"downstream read from unregistered artifact is blocked: {path}"
             )
-        return json.loads(artifact_path.read_text(encoding="utf-8"))
+
+        text = artifact_path.read_text(encoding="utf-8")
+        if sha256_text(text) != registered_entry["sha256"]:
+            raise HashMismatchError(
+                f"committed artifact {registered_entry['artifact_id']} "
+                f"has been tampered: "
+                f"expected sha256 {registered_entry['sha256'][:12]}..."
+            )
+
+        return json.loads(text)
 
     def _read_registry(self) -> dict[str, Any]:
         return json.loads(self.registry_path.read_text(encoding="utf-8"))

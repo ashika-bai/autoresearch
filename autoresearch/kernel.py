@@ -38,6 +38,13 @@ class RunControllerKernel:
         checker: EvidenceChecker | None = None,
     ) -> dict[str, str]:
         envelope = self._message_envelope(agent.agent_id)
+
+        # Validate required checkers and plugins before dispatch
+        checker_specs = self._read_checker_registry()
+        self._validate_required_checkers(checker_specs, envelope.checker_ids)
+        plugin_specs = self._read_plugin_registry()
+        self._validate_required_plugins(plugin_specs)
+
         append_record(
             self.ledger_path,
             {"state": "DISPATCHED", "task_id": envelope.task_id},
@@ -64,12 +71,6 @@ class RunControllerKernel:
         )
 
         committed = [self.store.commit(item) for item in staged]
-
-        # Validate required checkers and plugins from registries
-        checker_specs = self._read_checker_registry()
-        self._validate_required_checkers(checker_specs, envelope.checker_ids)
-        plugin_specs = self._read_plugin_registry()
-        self._validate_required_plugins(plugin_specs)
 
         checker_input = CheckerInput(
             checker_id="evidence_checker",
@@ -144,7 +145,7 @@ class RunControllerKernel:
             idempotency_key="idem-task-001",
             sender="RunController",
             receiver=receiver,
-            schema_version="0.6.1",
+            schema_version="0.7.0",
             input_artifacts=[],
             expected_artifacts=["claims.json"],
             acceptance_criteria=AcceptanceCriteria(
