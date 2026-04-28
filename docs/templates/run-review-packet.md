@@ -26,6 +26,26 @@ State the recommended decision and alternatives.
 | Producer | Artifact | Consumer | Status |
 | --- | --- | --- | --- |
 
+## Lead Synthesis
+
+| Lead | Synthesis Artifact | Accepted Inputs | Unresolved Issues |
+| --- | --- | --- | --- |
+
+## Routed Signals
+
+| Signal | Source Lead | Target Lead | Blocking | Requested Action | Status |
+| --- | --- | --- | --- | --- | --- |
+
+## Run State
+
+| Field | Value |
+| --- | --- |
+| current_phase |  |
+| active_tasks |  |
+| blocked_tasks |  |
+| open_routed_signals |  |
+| unresolved_critical_findings |  |
+
 ## Accepted Claims
 
 | Claim | Evidence | Artifact | Confidence | Reviewer Status |
