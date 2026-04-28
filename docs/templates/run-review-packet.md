@@ -43,8 +43,26 @@ State the recommended decision and alternatives.
 | current_phase |  |
 | active_tasks |  |
 | blocked_tasks |  |
+| budget_status |  |
 | open_routed_signals |  |
 | unresolved_critical_findings |  |
+
+## Budget
+
+| Scope | Limit | Used | Remaining | Status |
+| --- | --- | --- | --- | --- |
+
+## Role-Specific Reports
+
+| Report | Producer | Artifact | Status | Reliability Impact |
+| --- | --- | --- | --- | --- |
+| Skeptic report | IdeaLead/Skeptic | `skeptic_report.json` |  |  |
+| Reproduction report | ImplLead/Reproducer | `reproduction_report.json` |  |  |
+
+## User Gate Waivers
+
+| Gate | Waived By | Reason | Acknowledged Risks | Reliability Impact |
+| --- | --- | --- | --- | --- |
 
 ## Accepted Claims
 

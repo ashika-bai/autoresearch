@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 - 2026-04-28
+
+- Add budget exhaustion governance through `BudgetState`, `BUDGET_EXHAUSTED`, `budget_state.json`, and budget gate checks.
+- Add explicit `skeptic_report.json` and `reproduction_report.json` artifacts for Skeptic and Reproducer outputs.
+- Add `UserGateWaiver` and `waivers.jsonl` so users can waive intermediate attention gates without waiving reliability checks.
+- Extend the review packet with budget, role-specific report, and waiver sections.
+- Extend reliability and prompt governance for budget accounting, role artifacts, and waiver handling.
+
 ## 0.3.0 - 2026-04-28
 
 - Add `TaskEvent` for L3 progress, partial results, issue reporting, and low-confidence updates to owning L2 managers.

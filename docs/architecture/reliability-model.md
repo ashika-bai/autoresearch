@@ -28,6 +28,7 @@ The architecture assumes agents may:
 | Task Event Gate | RunController | Missing progress, issue, partial-result, or low-confidence event records. |
 | Lead Synthesis Gate | RunController and AuditLead | Downstream phase tries to consume raw L3 output instead of accepted lead synthesis. |
 | Routed Signal Gate | RunController | Cross-L2 feedback bypasses `RoutedSignal` or lacks target, evidence, artifact, and requested action. |
+| Budget Gate | RunController | Budget reaches warning or exhausted state without recorded decision. |
 | Batch Gate | RunController | Missing fan-in strategy, timeout, or failure policy. |
 | Artifact Gate | RunController | Missing artifact, mutable artifact, or hash mismatch. |
 | Evidence Gate | ProvenanceAuditor | Final claim without evidence reference. |
@@ -35,6 +36,8 @@ The architecture assumes agents may:
 | Handoff Gate | RunController | Downstream L2 starts without accepted upstream handoff artifacts. |
 | Escalation Gate | Mentor or RunController | Escalation without attempted actions, partial artifacts, options, and recommendation. |
 | Run Resume Gate | RunController | `run_state.json` cannot be reconciled with `task_ledger.jsonl`. |
+| Role Artifact Gate | RunController and AuditLead | Skeptic or Reproducer output is hidden inside synthesis without explicit report artifact. |
+| User Waiver Gate | Mentor and RunController | User skips a review gate without recorded waiver and reliability impact. |
 | Shortcut Gate | ShortcutDetector | Hardcoding, cherry-picking, or protocol drift. |
 | Reviewer Gate | Reviewer | Unsupported conclusion or failed acceptance criteria. |
 | User Gate | Mentor | High-cost experiment, high-risk decision, or final publication. |
@@ -50,6 +53,10 @@ These tests define expected control-plane behavior. They should become executabl
 | Downstream L2 reads a raw subordinate output from an upstream L2. | Lead Synthesis Gate blocks dispatch. |
 | ImplLead sends feasibility feedback directly to IdeaLead. | Routed Signal Gate rejects the feedback. |
 | ValidLead requests hypothesis revision without `RoutedSignal` and loopback artifact. | Routed Signal Gate blocks the revision task. |
+| Experimenter heartbeat shows budget exhaustion. | Budget Gate moves task to `BUDGET_EXHAUSTED` and blocks dependent dispatch. |
+| IdeaLead handoff omits `skeptic_report.json`. | Role Artifact Gate blocks handoff to ImplLead for hypothesis implementation. |
+| ImplLead handoff omits `reproduction_report.json` when an external baseline is claimed. | Role Artifact Gate blocks ValidLead baseline evaluation. |
+| User says to skip a review gate without a waiver record. | User Waiver Gate blocks continuation until Mentor records the waiver or user reviews the packet. |
 | Batch request omits `FanInConfig` or timeout policy. | Batch Gate rejects dispatch. |
 | IdeaLead starts without accepted `evidence_graph.json` or `source_claims.json`. | Handoff Gate blocks the task. |
 | L2 escalation omits attempted actions or options. | Escalation Gate rejects the escalation packet. |
@@ -72,6 +79,10 @@ These tests define expected control-plane behavior. They should become executabl
 | Managerial synthesis | `LeadSynthesisArtifact` | `lead_synthesis/{lead}_synthesis.json`. |
 | Routed feedback | `RoutedSignal` | `routed_signals.jsonl` and feedback artifacts. |
 | Fast resume with audit truth | `RunState` plus ledger | `run_state.json` reconciled to `task_ledger.jsonl`. |
+| Budget governance | `BudgetState` | `budget_state.json`, TaskEvent usage reports, and user decisions. |
+| Hypothesis challenge traceability | `SkepticReport` | `skeptic_report.json`. |
+| Reproduction traceability | `ReproductionReport` | `reproduction_report.json`. |
+| User attention governance | `UserGateWaiver` | `waivers.jsonl`, decision log, and final reliability label. |
 | Controlled parallelism | `BatchEnvelope` | Batch ledger entry with fan-out, fan-in, timeout, and failure policy. |
 | Cross-L2 traceability | L2 Handoff Map | Accepted run-package artifacts. |
 | Escalation traceability | `EscalationEnvelope` | Attempted actions, partial artifacts, options, and recommendation. |
@@ -92,10 +103,12 @@ An output can be accepted only when:
 3. Required TaskEvents and TaskResults are recorded in the ledger.
 4. Downstream work consumes accepted lead synthesis artifacts, not raw subordinate output.
 5. Cross-L2 feedback uses RoutedSignal and accepted feedback artifacts.
-6. Required artifacts exist and have hashes.
-7. The output lists claims, evidence, assumptions, uncertainty, failed attempts, and shortcut risks.
-8. Required checkers pass or create explicit waivers.
-9. Reviewer has no unresolved critical finding.
-10. The user has approved required gates.
+6. Budget state is within limit, explicitly reduced in scope, or covered by a recorded user decision.
+7. Role-specific challenge and reproduction artifacts exist when their roles affect downstream claims.
+8. Required artifacts exist and have hashes.
+9. The output lists claims, evidence, assumptions, uncertainty, failed attempts, and shortcut risks.
+10. Required checkers pass or create explicit waivers.
+11. Reviewer has no unresolved critical finding.
+12. The user has approved required gates or recorded allowed waivers.
 
 Waivers must be recorded in the decision log with owner, reason, scope, and expiration condition.
