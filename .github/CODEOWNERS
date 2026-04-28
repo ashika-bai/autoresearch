@@ -1,0 +1,8 @@
+# Reliability-boundary files require owner review once hosted.
+/.github/ @human-architect @audit-lead
+/scripts/check_docs.py @human-architect @audit-lead
+/docs/architecture/ @human-architect @audit-lead
+/docs/adr/ @human-architect @audit-lead
+/docs/templates/ @human-architect @audit-lead
+/VERSION @human-architect
+/CHANGELOG.md @human-architect
