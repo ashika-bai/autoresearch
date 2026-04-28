@@ -7,10 +7,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from autoresearch.schemas import Artifact
+from autoresearch.ledger import append_record
+from autoresearch.schemas import Artifact, ArtifactCommitProtocol
 
 
 class StagingReadError(RuntimeError):
+    pass
+
+
+class HashMismatchError(RuntimeError):
     pass
 
 
@@ -32,6 +37,7 @@ class ArtifactStore:
         self.staging_dir = run_dir / "artifacts" / "staging"
         self.committed_dir = run_dir / "artifacts" / "committed"
         self.registry_path = run_dir / "artifact_registry.json"
+        self.protocols_path = run_dir / "protocols.jsonl"
         self.staging_dir.mkdir(parents=True, exist_ok=True)
         self.committed_dir.mkdir(parents=True, exist_ok=True)
         if not self.registry_path.exists():
@@ -43,39 +49,87 @@ class ArtifactStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         text = json.dumps(payload, sort_keys=True, indent=2)
         path.write_text(text, encoding="utf-8")
-        return StagedArtifact(
+        staged = StagedArtifact(
             artifact_id=artifact_id,
             path=str(path),
             expected_sha256=sha256_text(text),
             produced_by_task=task_id,
         )
+        self._write_protocol(
+            staged.artifact_id, staged.path, "", staged.expected_sha256, "staging"
+        )
+        return staged
 
-    def commit(self, artifact_id: str) -> Artifact:
-        registry = self._read_registry()
-        task_id, filename = artifact_id.split(":", 1)
-        source = self.staging_dir / task_id / filename
+    def commit(self, staged: StagedArtifact) -> Artifact:
+        source = Path(staged.path)
         text = source.read_text(encoding="utf-8")
         digest = sha256_text(text)
+
+        if digest != staged.expected_sha256:
+            self._write_protocol(
+                staged.artifact_id, staged.path, "", staged.expected_sha256, "aborted"
+            )
+            raise HashMismatchError(
+                f"hash mismatch for {staged.artifact_id}: "
+                f"expected {staged.expected_sha256[:12]}..., got {digest[:12]}..."
+            )
+
+        self._write_protocol(
+            staged.artifact_id, staged.path, "", staged.expected_sha256, "validated"
+        )
+
+        registry = self._read_registry()
+        task_id, filename = staged.artifact_id.split(":", 1)
         destination = self.committed_dir / task_id / filename
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, destination)
+
         artifact = Artifact(
-            artifact_id=artifact_id,
+            artifact_id=staged.artifact_id,
             path=str(destination),
             sha256=digest,
             produced_by_task=task_id,
             created_at="phase1",
             immutable=True,
         )
-        registry[artifact_id] = artifact.to_dict()
-        self.registry_path.write_text(json.dumps(registry, sort_keys=True, indent=2), encoding="utf-8")
+        registry[staged.artifact_id] = artifact.to_dict()
+        self.registry_path.write_text(
+            json.dumps(registry, sort_keys=True, indent=2), encoding="utf-8"
+        )
+
+        self._write_protocol(
+            staged.artifact_id,
+            staged.path,
+            str(destination),
+            staged.expected_sha256,
+            "committed",
+        )
         return artifact
 
     def read_committed_json(self, path: str) -> dict[str, Any]:
         artifact_path = Path(path)
         if self.staging_dir in artifact_path.parents:
-            raise StagingReadError(f"downstream read from staging is blocked: {path}")
+            raise StagingReadError(
+                f"downstream read from staging is blocked: {path}"
+            )
         return json.loads(artifact_path.read_text(encoding="utf-8"))
 
     def _read_registry(self) -> dict[str, Any]:
         return json.loads(self.registry_path.read_text(encoding="utf-8"))
+
+    def _write_protocol(
+        self,
+        artifact_id: str,
+        staging_path: str,
+        committed_path: str,
+        expected_sha256: str,
+        status: str,
+    ) -> None:
+        protocol = ArtifactCommitProtocol(
+            artifact_id=artifact_id,
+            staging_path=staging_path,
+            committed_path=committed_path,
+            expected_sha256=expected_sha256,
+            status=status,
+        )
+        append_record(self.protocols_path, protocol.to_dict())
