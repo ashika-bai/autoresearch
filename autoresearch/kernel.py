@@ -53,6 +53,8 @@ class RunControllerKernel:
         # (only after registry integrity has been confirmed)
         existing = self._check_existing_task_state(envelope.task_id)
         if existing is not None:
+            if existing["task_status"] == "ACCEPTED":
+                self._verify_existing_artifacts(envelope.task_id)
             return existing
 
         append_record(
@@ -265,6 +267,23 @@ class RunControllerKernel:
         if last_rejected is not None:
             return {"task_status": "REJECTED"}
         return None
+
+    def _verify_existing_artifacts(self, task_id: str) -> None:
+        """Verify committed artifacts for a task still have matching hashes."""
+        registry = self.store._read_registry()
+        task_artifacts = {
+            aid: entry
+            for aid, entry in registry.items()
+            if entry.get("produced_by_task") == task_id
+        }
+        for artifact_id, entry in task_artifacts.items():
+            try:
+                self.store.read_committed_json(entry["path"])
+            except Exception as e:
+                raise ValidationError(
+                    f"accepted artifact {artifact_id!r} integrity check "
+                    f"failed: {e}"
+                ) from e
 
     def _run_has_existing_state(self) -> bool:
         markers = [
