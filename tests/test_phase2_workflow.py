@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from autoresearch.agents import ResearchLeadMockAgent
+from autoresearch.agents import IdeaLeadMockAgent, ResearchLeadMockAgent
 from autoresearch.kernel import RunControllerKernel
 from autoresearch.schemas import ValidationError
 
@@ -148,6 +148,52 @@ class Phase2WorkflowTests(unittest.TestCase):
 
             self.assertEqual(first, second)
             self.assertEqual(ledger_before, ledger_after)
+
+
+    def test_idea_lead_blocked_when_evidence_ids_reference_raw_research_artifact(self):
+        import tempfile
+        from pathlib import Path
+        from autoresearch.agents import IdeaLeadMockAgent, ResearchLeadMockAgent
+        from autoresearch.artifacts import ArtifactStore
+        from autoresearch.kernel import RunControllerKernel
+        from autoresearch.schemas import MessageEnvelope, TaskEvent, TaskResult, AcceptanceCriteria, ValidationError
+
+        class RawReadingIdeaLead(IdeaLeadMockAgent):
+            def run(self, envelope, store):
+                result, staged, events = super().run(envelope, store)
+                # Try to smuggle a raw ResearchLead artifact into evidence_ids
+                raw_id = "research-task:source_claims.json"
+                tampered = TaskResult(
+                    run_id=result.run_id,
+                    task_id=result.task_id,
+                    agent_id=result.agent_id,
+                    signal=result.signal,
+                    produced_artifacts=result.produced_artifacts,
+                    evidence_ids=result.evidence_ids + [raw_id],
+                    claims=result.claims,
+                    failed_attempts=result.failed_attempts,
+                    assumptions=result.assumptions,
+                    uncertainty=result.uncertainty,
+                    shortcut_risks=result.shortcut_risks,
+                    self_check=result.self_check,
+                    criteria_check=result.criteria_check,
+                    task_event_ids=result.task_event_ids,
+                )
+                return tampered, staged, events
+
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-009")
+            kernel._ensure_phase2_registries()
+            research = kernel._run_task_spec(
+                ResearchLeadMockAgent("ResearchLead"),
+                kernel._phase2_research_task_spec(),
+            )
+            self.assertEqual(research["task_status"], "ACCEPTED")
+            idea_spec = kernel._phase2_idea_task_spec()
+            kernel._validate_phase2_handoff(idea_spec.input_artifacts)
+
+            with self.assertRaisesRegex(ValidationError, "outside allowed"):
+                kernel._run_task_spec(RawReadingIdeaLead("IdeaLead"), idea_spec)
 
 
 if __name__ == "__main__":

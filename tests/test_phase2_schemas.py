@@ -192,5 +192,57 @@ class Phase2SchemaTests(unittest.TestCase):
             )
 
 
+    def test_evidence_graph_rejects_supports_edge_from_non_evidence_node(self):
+        with self.assertRaisesRegex(ValidationError, "from_node must be evidence type"):
+            EvidenceGraph.from_dict(
+                {
+                    "graph_id": "graph-001",
+                    "run_id": "run-001",
+                    "source_claim_artifact_id": "research-task:source_claims.json",
+                    "evidence_artifact_ids": ["research-task:source_claims.json"],
+                    "evidence_records": [
+                        {
+                            "evidence_id": "evidence-001",
+                            "source_type": "paper",
+                            "artifact_id": "research-task:source_claims.json",
+                            "claim_ids": ["claim-001"],
+                            "trust_level": "weak",
+                            "notes": ["paper-only support"],
+                        }
+                    ],
+                    "nodes": [
+                        {
+                            "node_id": "claim-node-001",
+                            "node_type": "claim",
+                            "ref_id": "claim-001",
+                            "label": "paper claim",
+                            "status": "proposed",
+                            "trust_level": "weak",
+                        },
+                        {
+                            "node_id": "source-node-001",
+                            "node_type": "source",
+                            "ref_id": "paper-001",
+                            "label": "paper source",
+                            "status": "available",
+                            "trust_level": "weak",
+                        },
+                    ],
+                    "edges": [
+                        {
+                            "edge_id": "edge-001",
+                            "from_node_id": "source-node-001",
+                            "to_node_id": "claim-node-001",
+                            "edge_type": "supports",
+                            "claim_id": "claim-001",
+                            "evidence_id": "evidence-001",
+                            "trust_level": "weak",
+                            "required_actions": [],
+                        }
+                    ],
+                }
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

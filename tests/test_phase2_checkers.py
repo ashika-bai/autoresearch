@@ -246,5 +246,53 @@ class Phase2CheckerTests(unittest.TestCase):
             self.assertIn("claim-X", result.findings[0])
 
 
+    def test_graph_checker_blocks_verified_claim_with_proposed_graph_node(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ArtifactStore(Path(tmp))
+            claims = valid_source_claims()
+            claims["source_claims"][0]["status"] = "verified"
+            source = store.commit(store.stage_json("research-task", "source_claims.json", claims))
+            # Graph node status is "proposed" (not "verified") but claim says "verified"
+            graph = store.commit(
+                store.stage_json(
+                    "research-task",
+                    "evidence_graph.json",
+                    valid_graph_payload(trust_level="moderate", claim_status="proposed"),
+                )
+            )
+            result = Phase2GraphIntegrityChecker("1.0.0").run(
+                checker_input(
+                    "phase2_graph_integrity_checker",
+                    [source.artifact_id, graph.artifact_id],
+                ),
+                store=store,
+            )
+            self.assertEqual(result.finding_status, "blocking")
+            self.assertIn("verified", result.findings[0])
+
+    def test_synthesis_checker_blocks_missing_graph_edge_required_action(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ArtifactStore(Path(tmp))
+            source = store.commit(store.stage_json("research-task", "source_claims.json", valid_source_claims()))
+            graph_payload = valid_graph_payload()
+            graph_payload["evidence_graph"]["edges"][0]["required_actions"] = ["graph-specific action"]
+            graph = store.commit(store.stage_json("research-task", "evidence_graph.json", graph_payload))
+            payload = valid_synthesis_payload()
+            # synthesis only has the source claim action, not the graph edge action
+            payload["lead_synthesis"]["checker_required_actions"] = ["attach independent evidence for claim-001"]
+            synth = store.commit(
+                store.stage_json("research-task", "lead_synthesis/research_synthesis.json", payload)
+            )
+            result = Phase2SynthesisIntegrityChecker("1.0.0").run(
+                checker_input(
+                    "phase2_synthesis_integrity_checker",
+                    [source.artifact_id, graph.artifact_id, synth.artifact_id],
+                ),
+                store=store,
+            )
+            self.assertEqual(result.finding_status, "blocking")
+            self.assertIn("graph-specific action", str(result.findings))
+
+
 if __name__ == "__main__":
     unittest.main()

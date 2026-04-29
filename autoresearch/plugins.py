@@ -365,6 +365,21 @@ class Phase2GraphIntegrityChecker:
                     ["align SourceClaim.evidence_ids with EvidenceGraph edges"],
                     [claim.claim_id],
                 )
+        for claim in source_claims:
+            if claim.status == "verified":
+                graph_node = next(
+                    (node for node in graph.nodes if node.ref_id == claim.claim_id and node.node_type == "claim"),
+                    None,
+                )
+                if graph_node is None or graph_node.status != "verified":
+                    return _checker_block(
+                        self.checker_id,
+                        self.version,
+                        checker_input,
+                        [f"source claim {claim.claim_id!r} status is verified but graph node status is {graph_node.status if graph_node else 'missing'!r}"],
+                        ["align SourceClaim.status with EvidenceGraph node status"],
+                        [claim.claim_id],
+                    )
         return _checker_pass(self.checker_id, self.version, checker_input)
 
 
@@ -437,6 +452,13 @@ class Phase2SynthesisIntegrityChecker:
                     low_confidence.add(claim.claim_id)
                 if claim.status == "rejected":
                     rejected.add(claim.claim_id)
+        graph_item = _read_artifact_by_suffix(store, checker_input.produced_artifacts, "evidence_graph.json")
+        if graph_item is not None:
+            try:
+                graph = EvidenceGraph.from_dict(graph_item[1]["evidence_graph"])
+                required_actions.update(graph.required_actions())
+            except Exception:
+                pass
         for input_artifact in checker_input.input_artifacts:
             path = store.committed_path_for(input_artifact)
             if path is None:

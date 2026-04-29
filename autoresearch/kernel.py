@@ -999,6 +999,13 @@ class RunControllerKernel:
         )
         result, staged, events = agent.run(envelope, self.store)
         self._validate_agent_output(result, staged, events, envelope, agent)
+        allowed_evidence = set(envelope.input_artifacts) | set(result.produced_artifacts)
+        outside_evidence = sorted(set(result.evidence_ids) - allowed_evidence)
+        if outside_evidence:
+            raise ValidationError(
+                f"TaskResult.evidence_ids references artifacts outside "
+                f"allowed input/output set: {outside_evidence}"
+            )
         for event in events:
             append_record(
                 self.ledger_path,

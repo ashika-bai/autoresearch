@@ -834,6 +834,12 @@ class EvidenceGraph:
             if edge.to_node_id not in nodes_by_id:
                 raise ValidationError(f"EvidenceGraph edge {edge.edge_id!r} references missing graph node {edge.to_node_id!r}")
             if edge.edge_type in {"supports", "disputes"}:
+                from_node = nodes_by_id[edge.from_node_id]
+                to_node = nodes_by_id[edge.to_node_id]
+                if from_node.node_type != "evidence":
+                    raise ValidationError(f"EvidenceGraph {edge.edge_type} edge {edge.edge_id!r} from_node must be evidence type, got {from_node.node_type!r}")
+                if to_node.node_type != "claim":
+                    raise ValidationError(f"EvidenceGraph {edge.edge_type} edge {edge.edge_id!r} to_node must be claim type, got {to_node.node_type!r}")
                 if edge.evidence_id not in evidence_by_id:
                     raise ValidationError(f"EvidenceGraph edge {edge.edge_id!r} references missing evidence {edge.evidence_id!r}")
                 record = evidence_by_id[edge.evidence_id]
