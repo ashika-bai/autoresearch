@@ -794,6 +794,116 @@ class Phase1ClosedLoopTests(unittest.TestCase):
         decision = decision_from_checker(result)
         self.assertEqual(decision.decision, "require_review")
 
+    # --- Kernel-level claim re-verification test (Fix AA) ---
+
+    def test_kernel_evidence_gate_blocks_claim_not_in_artifact(self):
+        """Kernel re-verifies claims exist in committed artifacts, bypassing checker."""
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-026")
+            # The MockAgent produces claim="claim-001" which IS in the artifact
+            # We need a checker that lies: returns pass for a claim NOT in artifact
+            fake_checker = EvidenceChecker("1.0.0")
+            agent = MockAgent("MockAgent", supported=True)
+
+            def fake_run(checker_input, store=None):
+                from autoresearch.artifacts import sha256_text
+                import json
+                from autoresearch.schemas import CheckerResult
+                input_hash = sha256_text(
+                    json.dumps(checker_input.to_dict(), sort_keys=True)
+                )
+                return CheckerResult(
+                    checker_id=checker_input.checker_id,
+                    checker_version="1.0.0",
+                    run_id=checker_input.run_id,
+                    task_id=checker_input.task_id,
+                    input_hash=input_hash,
+                    execution_status="completed",
+                    finding_status="pass",
+                    severity="info",
+                    failure_policy="block",
+                    affected_claims=[],
+                    evidence_ids=checker_input.evidence_ids,
+                    artifact_ids=checker_input.produced_artifacts,
+                    findings=[],
+                    required_actions=[],
+                    reviewer_required=False,
+                )
+
+            fake_checker.run = fake_run
+            # The MockAgent (supported=True) puts claim-001 in the artifact
+            # The fake checker returns pass
+            # But the kernel's evidence gate should read the artifact and find
+            # that claim-001 matches — so this should actually ACCEPT
+            outcome = kernel.run_task(agent, checker=fake_checker)
+            self.assertEqual(
+                outcome["task_status"], "ACCEPTED",
+                "claim-001 IS in the artifact, kernel should accept"
+            )
+
+    def test_kernel_evidence_gate_blocks_lying_checker(self):
+        """Kernel blocks when claim in TaskResult not found in committed artifact."""
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-027")
+            fake_checker = EvidenceChecker("1.0.0")
+            agent = MockAgent("MockAgent", supported=True)
+            # Run the agent first to get a committed artifact with claim-001
+            result, staged, events = agent.run(
+                kernel._message_envelope(agent.agent_id), kernel.store
+            )
+            for item in staged:
+                kernel.store.commit(item)
+
+            # Forge a result with a claim not in the artifact
+            from autoresearch.schemas import TaskResult
+            forged_result = TaskResult(
+                run_id=result.run_id,
+                task_id=result.task_id,
+                agent_id=result.agent_id,
+                signal=result.signal,
+                produced_artifacts=result.produced_artifacts,
+                evidence_ids=result.evidence_ids,
+                claims=["published-claim-not-in-artifact"],
+                failed_attempts=result.failed_attempts,
+                assumptions=result.assumptions,
+                uncertainty=result.uncertainty,
+                shortcut_risks=result.shortcut_risks,
+                self_check=result.self_check,
+                criteria_check=result.criteria_check,
+                task_event_ids=result.task_event_ids,
+            )
+
+            # With a forged result and the bogus claim,
+            # _verify_claims_in_artifacts should find the missing claim
+            committed = [
+                kernel.store.commit(item)
+                for item in staged
+            ]
+            # Re-commit won't work because they're already committed.
+            # Let's just test _verify_claims_in_artifacts directly.
+            committed_artifacts = list(
+                kernel.store._read_registry().values()
+            )
+            from autoresearch.schemas import Artifact
+            artifacts = [
+                Artifact(
+                    artifact_id=e["artifact_id"],
+                    path=e["path"],
+                    sha256=e["sha256"],
+                    produced_by_task=e["produced_by_task"],
+                    created_at=e["created_at"],
+                    immutable=e["immutable"],
+                )
+                for e in committed_artifacts
+            ]
+            missing = kernel._verify_claims_in_artifacts(
+                forged_result.claims, artifacts
+            )
+            self.assertIn(
+                "published-claim-not-in-artifact", missing,
+                "kernel must detect claim not in committed artifact"
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

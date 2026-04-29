@@ -15,6 +15,7 @@ from autoresearch.reports import write_final_report
 from autoresearch.schemas import (
     AcceptanceCriteria,
     CheckerInput,
+    CheckerResult,
     CheckerSpec,
     MessageEnvelope,
     PluginSpec,
@@ -117,6 +118,44 @@ class RunControllerKernel:
                 "decision": decision.to_dict(),
             },
         )
+
+        # Kernel re-verification: claims must exist in committed artifact content
+        if decision.decision == "pass":
+            missing = self._verify_claims_in_artifacts(
+                result.claims, committed
+            )
+            if missing:
+                decision = decision_from_checker(
+                    CheckerResult(
+                        checker_id="kernel.evidence_gate",
+                        checker_version="0.7.0",
+                        run_id=self.run_id,
+                        task_id=result.task_id,
+                        input_hash="",
+                        execution_status="completed",
+                        finding_status="blocking",
+                        severity="blocking",
+                        failure_policy="block",
+                        affected_claims=missing,
+                        evidence_ids=result.evidence_ids,
+                        artifact_ids=[a.artifact_id for a in committed],
+                        findings=[
+                            f"claim {c!r} not found in committed artifacts"
+                            for c in missing
+                        ],
+                        required_actions=["publish only claims from artifacts"],
+                        reviewer_required=True,
+                    ),
+                    plugin_id="kernel.evidence_gate",
+                )
+                append_record(
+                    self.ledger_path,
+                    {
+                        "state": "KERNEL_EVIDENCE_GATE",
+                        "task_id": result.task_id,
+                        "decision": decision.to_dict(),
+                    },
+                )
 
         task_status = "ACCEPTED" if decision.decision == "pass" else "REJECTED"
         append_record(
@@ -429,18 +468,32 @@ class RunControllerKernel:
 
         produced_set = set(checker_input.produced_artifacts)
         result_artifact_set = set(result.artifact_ids)
-        if result_artifact_set != produced_set:
+        if not result_artifact_set.issubset(produced_set):
             raise ValidationError(
                 f"CheckerResult.artifact_ids {sorted(result_artifact_set)} "
-                f"does not match produced_artifacts {sorted(produced_set)}"
+                f"references artifacts not in produced_artifacts "
+                f"{sorted(produced_set)}"
+            )
+        if result.finding_status == "pass" and result_artifact_set != produced_set:
+            raise ValidationError(
+                f"CheckerResult.artifact_ids {sorted(result_artifact_set)} "
+                f"does not match produced_artifacts {sorted(produced_set)} "
+                f"(required for pass)"
             )
 
         evidence_set = set(checker_input.evidence_ids)
         result_evidence_set = set(result.evidence_ids)
-        if result_evidence_set != evidence_set:
+        if not result_evidence_set.issubset(evidence_set):
             raise ValidationError(
                 f"CheckerResult.evidence_ids {sorted(result_evidence_set)} "
-                f"does not match CheckerInput.evidence_ids {sorted(evidence_set)}"
+                f"references evidence not in CheckerInput.evidence_ids "
+                f"{sorted(evidence_set)}"
+            )
+        if result.finding_status == "pass" and result_evidence_set != evidence_set:
+            raise ValidationError(
+                f"CheckerResult.evidence_ids {sorted(result_evidence_set)} "
+                f"does not match CheckerInput.evidence_ids "
+                f"{sorted(evidence_set)} (required for pass)"
             )
 
         spec = checker_specs.get(checker_input.checker_id)
@@ -481,6 +534,18 @@ class RunControllerKernel:
                     "CheckerResult.finding_status='pass' but "
                     "required_actions is non-empty"
                 )
+
+    def _verify_claims_in_artifacts(self, claims, committed):
+        """Verify all claims exist in at least one committed artifact."""
+        all_artifact_claims: set[str] = set()
+        for artifact in committed:
+            try:
+                data = self.store.read_committed_json(artifact.path)
+                if isinstance(data, dict):
+                    all_artifact_claims.update(data.get("claims", []))
+            except Exception:
+                pass
+        return [c for c in claims if c not in all_artifact_claims]
 
     def _write_run_state(self, task_status: str) -> None:
         ledger_offset = (
