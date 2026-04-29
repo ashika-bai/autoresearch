@@ -269,20 +269,46 @@ class RunControllerKernel:
         return None
 
     def _verify_existing_artifacts(self, task_id: str) -> None:
-        """Verify committed artifacts for a task still have matching hashes."""
+        """Verify committed artifacts from the last SUBMITTED record still exist
+        in the registry with correct produced_by_task and matching hashes."""
+        from autoresearch.ledger import read_records
+
+        # Find expected artifact IDs from the last SUBMITTED record
+        expected_ids: list[str] = []
+        records = read_records(self.ledger_path)
+        for record in records:
+            if record.get("task_id") != task_id:
+                continue
+            if record.get("state") == "SUBMITTED":
+                result = record.get("result", {})
+                expected_ids = list(result.get("produced_artifacts", []))
+
+        if not expected_ids:
+            raise ValidationError(
+                f"cannot verify artifacts for {task_id!r}: "
+                f"no SUBMITTED record found in ledger"
+            )
+
         registry = self.store._read_registry()
-        task_artifacts = {
-            aid: entry
-            for aid, entry in registry.items()
-            if entry.get("produced_by_task") == task_id
-        }
-        for artifact_id, entry in task_artifacts.items():
+        for artifact_id in expected_ids:
+            entry = registry.get(artifact_id)
+            if entry is None:
+                raise ValidationError(
+                    f"accepted artifact {artifact_id!r} is missing "
+                    f"from artifact_registry.json"
+                )
+            if entry.get("produced_by_task") != task_id:
+                raise ValidationError(
+                    f"accepted artifact {artifact_id!r} "
+                    f"produced_by_task {entry.get('produced_by_task')!r} "
+                    f"does not match expected {task_id!r}"
+                )
             try:
                 self.store.read_committed_json(entry["path"])
             except Exception as e:
                 raise ValidationError(
-                    f"accepted artifact {artifact_id!r} integrity check "
-                    f"failed: {e}"
+                    f"accepted artifact {artifact_id!r} integrity "
+                    f"check failed: {e}"
                 ) from e
 
     def _run_has_existing_state(self) -> bool:
