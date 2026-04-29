@@ -362,6 +362,117 @@ class Phase1ClosedLoopTests(unittest.TestCase):
                 kernel.run_task(MockAgent("MockAgent", supported=True))
             self.assertIn("required=False", str(ctx.exception))
 
+    # --- Agent output binding tests (Fix P) ---
+
+    def test_agent_result_with_wrong_task_id_is_rejected(self):
+        """TaskResult.task_id must match envelope.task_id."""
+        from autoresearch.artifacts import ArtifactStore, StagedArtifact
+        from autoresearch.schemas import TaskResult
+
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-016")
+            agent = MockAgent("MockAgent", supported=True)
+            envelope = kernel._message_envelope(agent.agent_id)
+            result, staged, events = agent.run(envelope, kernel.store)
+            # Forge a result with wrong task_id
+            forged = TaskResult(
+                run_id=result.run_id,
+                task_id="other-task",
+                agent_id=result.agent_id,
+                signal=result.signal,
+                produced_artifacts=result.produced_artifacts,
+                evidence_ids=result.evidence_ids,
+                claims=result.claims,
+                failed_attempts=result.failed_attempts,
+                assumptions=result.assumptions,
+                uncertainty=result.uncertainty,
+                shortcut_risks=result.shortcut_risks,
+                self_check=result.self_check,
+                criteria_check=result.criteria_check,
+                task_event_ids=result.task_event_ids,
+            )
+            with self.assertRaises(ValidationError) as ctx:
+                kernel._validate_agent_output(
+                    forged, staged, events, envelope, agent
+                )
+            self.assertIn("task_id", str(ctx.exception))
+
+    def test_staged_artifact_with_wrong_producer_is_rejected(self):
+        """StagedArtifact.produced_by_task must match envelope.task_id."""
+        from autoresearch.artifacts import StagedArtifact
+
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-017")
+            agent = MockAgent("MockAgent", supported=True)
+            envelope = kernel._message_envelope(agent.agent_id)
+            result, staged, events = agent.run(envelope, kernel.store)
+            # Forge a staged item with wrong produced_by_task
+            forged_staged = [
+                StagedArtifact(
+                    artifact_id=s.artifact_id,
+                    path=s.path,
+                    expected_sha256=s.expected_sha256,
+                    produced_by_task="other-task",
+                )
+                for s in staged
+            ]
+            with self.assertRaises(ValidationError) as ctx:
+                kernel._validate_agent_output(
+                    result, forged_staged, events, envelope, agent
+                )
+            self.assertIn("produced_by_task", str(ctx.exception))
+
+    # --- Registry key mismatch tests (Fix Q) ---
+
+    def test_checker_registry_key_mismatch_blocks(self):
+        """checker_registry.json key must match CheckerSpec.checker_id."""
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-018")
+            bogus = {
+                "wrong_key": {
+                    "checker_id": "evidence_checker",
+                    "version": "1.0.0",
+                    "owner_plugin_id": "checker_plugin",
+                    "checker_type": "deterministic",
+                    "applies_to": ["claims"],
+                    "required": True,
+                    "input_schema_version": "0.6.1",
+                    "output_schema_version": "0.6.1",
+                    "timeout_seconds": 30,
+                    "retry_policy": "none",
+                    "on_execution_failure": "block",
+                }
+            }
+            (Path(tmp) / "checker_registry.json").write_text(
+                json.dumps(bogus, indent=2), encoding="utf-8"
+            )
+
+            with self.assertRaises(ValidationError) as ctx:
+                kernel.run_task(MockAgent("MockAgent", supported=True))
+            self.assertIn("does not match", str(ctx.exception))
+
+    def test_plugin_registry_key_mismatch_blocks(self):
+        """plugin_registry.json key must match PluginSpec.plugin_id."""
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-019")
+            bogus = {
+                "wrong_key": {
+                    "plugin_id": "checker_plugin",
+                    "owner": "autoresearch",
+                    "hooks": ["after_task_submission"],
+                    "required": True,
+                    "timeout_seconds": 30,
+                    "on_execution_failure": "fail_closed",
+                }
+            }
+            (Path(tmp) / "plugin_registry.json").write_text(
+                json.dumps(bogus, indent=2), encoding="utf-8"
+            )
+
+            with self.assertRaises(ValidationError) as ctx:
+                kernel.run_task(MockAgent("MockAgent", supported=True))
+            self.assertIn("does not match", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -54,6 +54,8 @@ class RunControllerKernel:
         )
 
         result, staged, events = agent.run(envelope, self.store)
+        self._validate_agent_output(result, staged, events, envelope, agent)
+
         for event in events:
             append_record(
                 self.ledger_path,
@@ -218,10 +220,16 @@ class RunControllerKernel:
                 "checker_registry.json is missing"
             )
         raw = json.loads(registry_path.read_text(encoding="utf-8"))
-        return {
-            checker_id: CheckerSpec.from_dict(spec)
-            for checker_id, spec in raw.items()
-        }
+        specs: dict[str, CheckerSpec] = {}
+        for key, spec_dict in raw.items():
+            spec = CheckerSpec.from_dict(spec_dict)
+            if key != spec.checker_id:
+                raise ValidationError(
+                    f"checker_registry.json key {key!r} does not match "
+                    f"CheckerSpec.checker_id {spec.checker_id!r}"
+                )
+            specs[key] = spec
+        return specs
 
     def _read_plugin_registry(self) -> dict[str, PluginSpec]:
         registry_path = self.run_dir / "plugin_registry.json"
@@ -230,10 +238,16 @@ class RunControllerKernel:
                 "plugin_registry.json is missing"
             )
         raw = json.loads(registry_path.read_text(encoding="utf-8"))
-        return {
-            plugin_id: PluginSpec.from_dict(spec)
-            for plugin_id, spec in raw.items()
-        }
+        specs: dict[str, PluginSpec] = {}
+        for key, spec_dict in raw.items():
+            spec = PluginSpec.from_dict(spec_dict)
+            if key != spec.plugin_id:
+                raise ValidationError(
+                    f"plugin_registry.json key {key!r} does not match "
+                    f"PluginSpec.plugin_id {spec.plugin_id!r}"
+                )
+            specs[key] = spec
+        return specs
 
     def _validate_required_plugins(
         self,
@@ -298,6 +312,62 @@ class RunControllerKernel:
                     f"checker {checker_id!r} on_execution_failure=block "
                     f"conflicts with owner plugin {owner_id!r} "
                     f"on_execution_failure=ignore"
+                )
+
+    def _validate_agent_output(
+        self,
+        result,
+        staged: list,
+        events: list,
+        envelope: MessageEnvelope,
+        agent: MockAgent,
+    ) -> None:
+        if result.run_id != envelope.run_id:
+            raise ValidationError(
+                f"TaskResult.run_id {result.run_id!r} "
+                f"does not match envelope.run_id {envelope.run_id!r}"
+            )
+        if result.task_id != envelope.task_id:
+            raise ValidationError(
+                f"TaskResult.task_id {result.task_id!r} "
+                f"does not match envelope.task_id {envelope.task_id!r}"
+            )
+        if result.agent_id != envelope.receiver:
+            raise ValidationError(
+                f"TaskResult.agent_id {result.agent_id!r} "
+                f"does not match envelope.receiver {envelope.receiver!r}"
+            )
+
+        staged_ids = {s.artifact_id for s in staged}
+        result_ids = set(result.produced_artifacts)
+        if staged_ids != result_ids:
+            raise ValidationError(
+                f"TaskResult.produced_artifacts {sorted(result_ids)} "
+                f"does not match staged artifact ids {sorted(staged_ids)}"
+            )
+
+        for item in staged:
+            if item.produced_by_task != envelope.task_id:
+                raise ValidationError(
+                    f"StagedArtifact.produced_by_task {item.produced_by_task!r} "
+                    f"does not match envelope.task_id {envelope.task_id!r}"
+                )
+
+        for event in events:
+            if event.run_id != envelope.run_id:
+                raise ValidationError(
+                    f"TaskEvent.run_id {event.run_id!r} "
+                    f"does not match envelope.run_id {envelope.run_id!r}"
+                )
+            if event.task_id != envelope.task_id:
+                raise ValidationError(
+                    f"TaskEvent.task_id {event.task_id!r} "
+                    f"does not match envelope.task_id {envelope.task_id!r}"
+                )
+            if event.agent_id != agent.agent_id:
+                raise ValidationError(
+                    f"TaskEvent.agent_id {event.agent_id!r} "
+                    f"does not match agent.agent_id {agent.agent_id!r}"
                 )
 
     def _write_run_state(self, task_status: str) -> None:
