@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
-from autoresearch.agents import MockAgent
+from autoresearch.agents import IdeaLeadMockAgent, MockAgent, ResearchLeadMockAgent
 from autoresearch.artifacts import ArtifactStore
 from autoresearch.ledger import append_record
 from autoresearch.plugins import (
     EvidenceChecker,
+    Phase2GraphIntegrityChecker,
+    Phase2HypothesisReferenceChecker,
+    Phase2SynthesisIntegrityChecker,
     append_checker_result,
     decision_from_checker,
 )
@@ -21,6 +26,19 @@ from autoresearch.schemas import (
     PluginSpec,
     ValidationError,
 )
+
+
+@dataclass(frozen=True)
+class TaskSpec:
+    task_id: str
+    parent_task_id: str | None
+    receiver: str
+    phase: str
+    checker_scope: str
+    input_artifacts: list[str]
+    expected_artifacts: list[str]
+    acceptance_criteria: AcceptanceCriteria
+    checker_ids: list[str]
 
 
 class RunControllerKernel:
@@ -38,6 +56,13 @@ class RunControllerKernel:
         agent: MockAgent,
         checker: EvidenceChecker | None = None,
     ) -> dict[str, str]:
+        if checker is not None:
+            return self._run_phase1_task_with_checker_override(agent, checker)
+        return self._run_task_spec(agent, self._phase1_task_spec(agent.agent_id))
+
+    def _run_phase1_task_with_checker_override(
+        self, agent: MockAgent, checker: EvidenceChecker
+    ) -> dict[str, str]:
         envelope = self._message_envelope(agent.agent_id)
 
         # Validate required checkers and plugins before dispatch
@@ -46,7 +71,7 @@ class RunControllerKernel:
         plugin_specs = self._read_plugin_registry()
         self._validate_required_plugins(plugin_specs)
         self._validate_registry_bindings(
-            checker_specs, plugin_specs, envelope.checker_ids
+            checker_specs, plugin_specs, envelope.checker_ids, "claims"
         )
 
         # Idempotency: if task already has a terminal state, return it
@@ -219,14 +244,32 @@ class RunControllerKernel:
                 )
 
     def _message_envelope(self, receiver: str) -> MessageEnvelope:
+        return self._message_envelope_from_spec(self._phase1_task_spec(receiver))
+
+    def _message_envelope_from_spec(self, spec: TaskSpec) -> MessageEnvelope:
         return MessageEnvelope(
             run_id=self.run_id,
+            task_id=spec.task_id,
+            parent_task_id=spec.parent_task_id,
+            idempotency_key=f"idem-{spec.task_id}",
+            sender="RunController",
+            receiver=spec.receiver,
+            schema_version="0.8.0",
+            input_artifacts=list(spec.input_artifacts),
+            expected_artifacts=list(spec.expected_artifacts),
+            acceptance_criteria=spec.acceptance_criteria,
+            checker_ids=list(spec.checker_ids),
+            budget={},
+            deadline=None,
+        )
+
+    def _phase1_task_spec(self, receiver: str) -> TaskSpec:
+        return TaskSpec(
             task_id="task-001",
             parent_task_id=None,
-            idempotency_key="idem-task-001",
-            sender="RunController",
             receiver=receiver,
-            schema_version="0.7.0",
+            phase="phase1",
+            checker_scope="claims",
             input_artifacts=[],
             expected_artifacts=["claims.json"],
             acceptance_criteria=AcceptanceCriteria(
@@ -235,8 +278,55 @@ class RunControllerKernel:
                 must_not=["publish unsupported claim"],
             ),
             checker_ids=["evidence_checker"],
-            budget={},
-            deadline=None,
+        )
+
+    def _phase2_research_task_spec(self) -> TaskSpec:
+        return TaskSpec(
+            task_id="research-task",
+            parent_task_id=None,
+            receiver="ResearchLead",
+            phase="phase2",
+            checker_scope="phase2_research",
+            input_artifacts=[],
+            expected_artifacts=[
+                "source_claims.json",
+                "evidence_graph.json",
+                "lead_synthesis/research_synthesis.json",
+            ],
+            acceptance_criteria=AcceptanceCriteria(
+                must=["produce accepted research synthesis"],
+                should=[],
+                must_not=["treat unverified paper claims as facts"],
+            ),
+            checker_ids=[
+                "evidence_checker",
+                "phase2_graph_integrity_checker",
+                "phase2_synthesis_integrity_checker",
+            ],
+        )
+
+    def _phase2_idea_task_spec(self) -> TaskSpec:
+        return TaskSpec(
+            task_id="idea-task",
+            parent_task_id="research-task",
+            receiver="IdeaLead",
+            phase="phase2",
+            checker_scope="phase2_idea",
+            input_artifacts=["research-task:lead_synthesis/research_synthesis.json"],
+            expected_artifacts=[
+                "hypothesis_registry.json",
+                "mechanism_designs.json",
+                "lead_synthesis/idea_synthesis.json",
+            ],
+            acceptance_criteria=AcceptanceCriteria(
+                must=["produce accepted idea synthesis"],
+                should=[],
+                must_not=["consume raw ResearchLead output directly"],
+            ),
+            checker_ids=[
+                "phase2_hypothesis_reference_checker",
+                "phase2_synthesis_integrity_checker",
+            ],
         )
 
     def _check_existing_task_state(
@@ -443,10 +533,11 @@ class RunControllerKernel:
         checker_specs: dict[str, CheckerSpec],
         plugin_specs: dict[str, PluginSpec],
         required_checker_ids: list[str],
+        checker_scope: str,
     ) -> None:
-        # Check that every required=True checker in the registry is listed
         for checker_id, spec in checker_specs.items():
-            if spec.required and checker_id not in required_checker_ids:
+            applies_to_scope = checker_scope in spec.applies_to
+            if spec.required and applies_to_scope and checker_id not in required_checker_ids:
                 raise ValidationError(
                     f"required checker {checker_id!r} in checker_registry.json "
                     f"is not listed in envelope checker_ids"
@@ -680,6 +771,24 @@ class RunControllerKernel:
         return [c for c in claims if c not in all_artifact_claims]
 
     def _write_run_state(self, task_status: str) -> None:
+        self._write_run_state_for_task(
+            task_status=task_status,
+            current_phase="phase1",
+            blocked_tasks=[] if task_status == "ACCEPTED" else ["task-001"],
+            accepted_handoffs=[],
+        )
+
+    def _write_run_state_for_task(
+        self,
+        task_status: str,
+        current_phase: str,
+        blocked_tasks: list[str],
+        accepted_handoffs: list[str],
+    ) -> None:
+        existing = self._read_run_state_payload()
+        merged_handoffs = sorted(
+            set(existing.get("accepted_handoffs", [])) | set(accepted_handoffs)
+        )
         ledger_offset = (
             self.ledger_path.stat().st_size
             if self.ledger_path.exists()
@@ -688,20 +797,305 @@ class RunControllerKernel:
         payload = {
             "run_id": self.run_id,
             "status": "completed" if task_status == "ACCEPTED" else "blocked",
-            "current_phase": "phase1",
+            "current_phase": current_phase,
             "active_tasks": [],
-            "blocked_tasks": [] if task_status == "ACCEPTED" else ["task-001"],
-            "accepted_handoffs": [],
-            "open_routed_signals": [],
-            "unresolved_critical_findings": [],
-            "budget_states": [],
-            "open_waivers": [],
-            "active_leases": [],
-            "external_jobs": [],
-            "last_failure_records": [],
+            "blocked_tasks": blocked_tasks,
+            "accepted_handoffs": merged_handoffs,
+            "open_routed_signals": existing.get("open_routed_signals", []),
+            "unresolved_critical_findings": existing.get("unresolved_critical_findings", []),
+            "budget_states": existing.get("budget_states", []),
+            "open_waivers": existing.get("open_waivers", []),
+            "active_leases": existing.get("active_leases", []),
+            "external_jobs": existing.get("external_jobs", []),
+            "last_failure_records": existing.get("last_failure_records", []),
             "last_ledger_offset": ledger_offset,
-            "updated_at": "phase1",
+            "updated_at": current_phase,
         }
         (self.run_dir / "run_state.json").write_text(
-            json.dumps(payload, sort_keys=True, indent=2), encoding="utf-8"
+            json.dumps(payload, sort_keys=True, indent=2),
+            encoding="utf-8",
         )
+
+    def _read_run_state_payload(self) -> dict[str, Any]:
+        path = self.run_dir / "run_state.json"
+        if not path.exists():
+            return {}
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def _ensure_phase2_registries(self) -> None:
+        plugin_specs = self._read_plugin_registry()
+        phase2_plugin = PluginSpec(
+            plugin_id="phase2_checker_plugin",
+            owner="autoresearch",
+            hooks=["after_task_submission"],
+            required=True,
+            timeout_seconds=30,
+            on_execution_failure="fail_closed",
+        )
+        plugin_specs[phase2_plugin.plugin_id] = phase2_plugin
+        (self.run_dir / "plugin_registry.json").write_text(
+            json.dumps(
+                {key: spec.to_dict() for key, spec in plugin_specs.items()},
+                sort_keys=True,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+
+        checker_specs = self._read_checker_registry()
+        checker_specs["phase2_graph_integrity_checker"] = CheckerSpec(
+            checker_id="phase2_graph_integrity_checker",
+            version="1.0.0",
+            owner_plugin_id="phase2_checker_plugin",
+            checker_type="deterministic",
+            applies_to=["phase2_research"],
+            required=True,
+            input_schema_version="0.8.0",
+            output_schema_version="0.8.0",
+            timeout_seconds=30,
+            retry_policy="none",
+            on_execution_failure="block",
+        )
+        checker_specs["phase2_synthesis_integrity_checker"] = CheckerSpec(
+            checker_id="phase2_synthesis_integrity_checker",
+            version="1.0.0",
+            owner_plugin_id="phase2_checker_plugin",
+            checker_type="deterministic",
+            applies_to=["phase2_research", "phase2_idea"],
+            required=True,
+            input_schema_version="0.8.0",
+            output_schema_version="0.8.0",
+            timeout_seconds=30,
+            retry_policy="none",
+            on_execution_failure="block",
+        )
+        checker_specs["phase2_hypothesis_reference_checker"] = CheckerSpec(
+            checker_id="phase2_hypothesis_reference_checker",
+            version="1.0.0",
+            owner_plugin_id="phase2_checker_plugin",
+            checker_type="deterministic",
+            applies_to=["phase2_idea"],
+            required=True,
+            input_schema_version="0.8.0",
+            output_schema_version="0.8.0",
+            timeout_seconds=30,
+            retry_policy="none",
+            on_execution_failure="block",
+        )
+        (self.run_dir / "checker_registry.json").write_text(
+            json.dumps(
+                {key: spec.to_dict() for key, spec in checker_specs.items()},
+                sort_keys=True,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+
+    def _run_checker(
+        self,
+        checker_id: str,
+        checker_input: CheckerInput,
+        checker_specs: dict[str, CheckerSpec],
+    ) -> CheckerResult:
+        checker_spec = checker_specs[checker_id]
+        if checker_id == "evidence_checker":
+            return EvidenceChecker(checker_spec.version).run(
+                checker_input,
+                store=self.store,
+            )
+        if checker_id == "phase2_graph_integrity_checker":
+            return Phase2GraphIntegrityChecker(checker_spec.version).run(
+                checker_input,
+                store=self.store,
+            )
+        if checker_id == "phase2_synthesis_integrity_checker":
+            return Phase2SynthesisIntegrityChecker(checker_spec.version).run(
+                checker_input,
+                store=self.store,
+            )
+        if checker_id == "phase2_hypothesis_reference_checker":
+            return Phase2HypothesisReferenceChecker(checker_spec.version).run(
+                checker_input,
+                store=self.store,
+            )
+        raise ValidationError(f"no deterministic checker implementation for {checker_id!r}")
+
+    def _run_task_spec(self, agent: Any, spec: TaskSpec) -> dict[str, str]:
+        envelope = self._message_envelope_from_spec(spec)
+        checker_specs = self._read_checker_registry()
+        self._validate_required_checkers(checker_specs, envelope.checker_ids)
+        plugin_specs = self._read_plugin_registry()
+        self._validate_required_plugins(plugin_specs)
+        self._validate_registry_bindings(
+            checker_specs,
+            plugin_specs,
+            envelope.checker_ids,
+            spec.checker_scope,
+        )
+
+        existing = self._check_existing_task_state(envelope.task_id)
+        if existing is not None:
+            if existing["task_status"] == "ACCEPTED":
+                self._verify_existing_artifacts(envelope.task_id)
+            return existing
+
+        append_record(
+            self.ledger_path,
+            {
+                "state": "DISPATCHED",
+                "task_id": envelope.task_id,
+                "phase": spec.phase,
+                "input_artifacts": envelope.input_artifacts,
+                "expected_artifacts": envelope.expected_artifacts,
+            },
+        )
+        result, staged, events = agent.run(envelope, self.store)
+        self._validate_agent_output(result, staged, events, envelope, agent)
+        for event in events:
+            append_record(
+                self.ledger_path,
+                {
+                    "state": "TASK_EVENT",
+                    "task_id": result.task_id,
+                    "event": event.to_dict(),
+                },
+            )
+        append_record(
+            self.ledger_path,
+            {
+                "state": "SUBMITTED",
+                "task_id": result.task_id,
+                "result": result.to_dict(),
+            },
+        )
+        committed = [self.store.commit(item) for item in staged]
+        committed_ids = [artifact.artifact_id for artifact in committed]
+        final_decision = None
+        for checker_id in envelope.checker_ids:
+            checker_input = CheckerInput(
+                checker_id=checker_id,
+                run_id=self.run_id,
+                task_id=result.task_id,
+                phase=spec.phase,
+                input_artifacts=envelope.input_artifacts,
+                produced_artifacts=committed_ids,
+                evidence_ids=result.evidence_ids,
+                claims=result.claims,
+                acceptance_criteria=envelope.acceptance_criteria,
+                protocol_id=None,
+                source_task_event_ids=result.task_event_ids,
+            )
+            checker_result = self._run_checker(
+                checker_id,
+                checker_input,
+                checker_specs,
+            )
+            self._validate_checker_result(
+                checker_result,
+                checker_input,
+                checker_specs,
+            )
+            append_checker_result(self.checker_results_path, checker_result)
+            checker_spec = checker_specs[checker_id]
+            decision = decision_from_checker(
+                checker_result,
+                plugin_id=checker_spec.owner_plugin_id,
+            )
+            append_record(
+                self.ledger_path,
+                {
+                    "state": "CHECKER_VALIDATED",
+                    "task_id": result.task_id,
+                    "checker_id": checker_id,
+                    "decision": decision.to_dict(),
+                },
+            )
+            if decision.decision != "pass":
+                final_decision = decision
+                break
+            final_decision = decision
+
+        if final_decision is not None and final_decision.decision == "pass":
+            missing = self._verify_claims_in_artifacts(result.claims, committed)
+            if missing:
+                final_decision = self._record_kernel_evidence_gate(
+                    result,
+                    committed,
+                    missing,
+                )
+
+        task_status = (
+            "ACCEPTED"
+            if final_decision is not None and final_decision.decision == "pass"
+            else "REJECTED"
+        )
+        append_record(
+            self.ledger_path,
+            {"state": task_status, "task_id": result.task_id, "phase": spec.phase},
+        )
+        write_final_report(
+            self.run_dir / "final_report.md",
+            accepted_claims=result.claims if task_status == "ACCEPTED" else [],
+            evidence_ids=result.evidence_ids if task_status == "ACCEPTED" else [],
+            artifact_ids=committed_ids if task_status == "ACCEPTED" else [],
+        )
+        self._write_run_state_for_task(
+            task_status=task_status,
+            current_phase=spec.phase,
+            blocked_tasks=[] if task_status == "ACCEPTED" else [spec.task_id],
+            accepted_handoffs=committed_ids if task_status == "ACCEPTED" else [],
+        )
+        return {"task_status": task_status}
+
+    def _record_kernel_evidence_gate(self, result, committed, missing):
+        from autoresearch.artifacts import sha256_text
+
+        gate_input = json.dumps(
+            {
+                "claims": result.claims,
+                "evidence_ids": result.evidence_ids,
+                "artifacts": [
+                    {
+                        "artifact_id": a.artifact_id,
+                        "sha256": a.sha256,
+                    }
+                    for a in committed
+                ],
+            },
+            sort_keys=True,
+        )
+        gate_result = CheckerResult(
+            checker_id="kernel.evidence_gate",
+            checker_version="0.7.0",
+            run_id=self.run_id,
+            task_id=result.task_id,
+            input_hash=sha256_text(gate_input),
+            execution_status="completed",
+            finding_status="blocking",
+            severity="blocking",
+            failure_policy="block",
+            affected_claims=missing,
+            evidence_ids=result.evidence_ids,
+            artifact_ids=[a.artifact_id for a in committed],
+            findings=[
+                f"claim {c!r} not found in committed artifacts"
+                for c in missing
+            ],
+            required_actions=["publish only claims from artifacts"],
+            reviewer_required=True,
+        )
+        append_checker_result(
+            self.checker_results_path, gate_result
+        )
+        decision = decision_from_checker(
+            gate_result, plugin_id="kernel.evidence_gate"
+        )
+        append_record(
+            self.ledger_path,
+            {
+                "state": "KERNEL_EVIDENCE_GATE",
+                "task_id": result.task_id,
+                "decision": decision.to_dict(),
+            },
+        )
+        return decision
