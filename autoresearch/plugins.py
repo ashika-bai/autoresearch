@@ -34,8 +34,8 @@ class EvidenceChecker:
                 severity="critical",
                 failure_policy="block",
                 affected_claims=[],
-                evidence_ids=[],
-                artifact_ids=[],
+                evidence_ids=checker_input.evidence_ids,
+                artifact_ids=checker_input.produced_artifacts,
                 findings=["checker execution failed"],
                 required_actions=["retry checker or escalate to reviewer"],
                 reviewer_required=True,
@@ -199,7 +199,10 @@ def decision_from_checker(
     if result.execution_status != "completed":
         decision = "block"
     elif result.finding_status == "pass":
-        decision = "pass"
+        if result.reviewer_required or result.findings or result.required_actions:
+            decision = "require_review"
+        else:
+            decision = "pass"
     elif result.failure_policy == "block":
         decision = "block"
     elif result.finding_status == "warning":

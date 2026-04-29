@@ -704,6 +704,96 @@ class Phase1ClosedLoopTests(unittest.TestCase):
         decision = decision_from_checker(result)
         self.assertEqual(decision.decision, "block")
 
+    # --- Complete checker result validation tests (Fix X) ---
+
+    def test_checker_result_with_forged_input_hash_is_rejected(self):
+        """CheckerResult.input_hash must match the computed hash."""
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-024")
+            fake_checker = EvidenceChecker("1.0.0")
+            agent = MockAgent("MockAgent", supported=True)
+
+            def fake_run(checker_input, store=None):
+                from autoresearch.schemas import CheckerResult
+                return CheckerResult(
+                    checker_id=checker_input.checker_id,
+                    checker_version="1.0.0",
+                    run_id=checker_input.run_id,
+                    task_id=checker_input.task_id,
+                    input_hash="forged-hash",
+                    execution_status="completed",
+                    finding_status="pass",
+                    severity="info",
+                    failure_policy="block",
+                    affected_claims=[],
+                    evidence_ids=checker_input.evidence_ids,
+                    artifact_ids=checker_input.produced_artifacts,
+                    findings=[],
+                    required_actions=[],
+                    reviewer_required=False,
+                )
+
+            fake_checker.run = fake_run
+            with self.assertRaises(ValidationError) as ctx:
+                kernel.run_task(agent, checker=fake_checker)
+            self.assertIn("input_hash", str(ctx.exception))
+
+    def test_pass_result_with_reviewer_required_is_rejected(self):
+        """Pass result with reviewer_required=True must be rejected."""
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-025")
+            fake_checker = EvidenceChecker("1.0.0")
+            agent = MockAgent("MockAgent", supported=True)
+
+            def fake_run(checker_input, store=None):
+                from autoresearch.schemas import CheckerResult
+                return CheckerResult(
+                    checker_id=checker_input.checker_id,
+                    checker_version="1.0.0",
+                    run_id=checker_input.run_id,
+                    task_id=checker_input.task_id,
+                    input_hash="forged-pass-hash",
+                    execution_status="completed",
+                    finding_status="pass",
+                    severity="info",
+                    failure_policy="block",
+                    affected_claims=[],
+                    evidence_ids=checker_input.evidence_ids,
+                    artifact_ids=checker_input.produced_artifacts,
+                    findings=[],
+                    required_actions=["must review"],
+                    reviewer_required=True,
+                )
+
+            fake_checker.run = fake_run
+            with self.assertRaises(ValidationError):
+                kernel.run_task(agent, checker=fake_checker)
+
+    def test_pass_with_reviewer_required_blocks_decision(self):
+        """decision_from_checker should require_review for pass with reviewer_required."""
+        from autoresearch.schemas import CheckerResult as CR
+        from autoresearch.plugins import decision_from_checker
+
+        result = CR(
+            checker_id="evidence_checker",
+            checker_version="1.0.0",
+            run_id="run-001",
+            task_id="task-001",
+            input_hash="abc",
+            execution_status="completed",
+            finding_status="pass",
+            severity="info",
+            failure_policy="block",
+            affected_claims=[],
+            evidence_ids=["task-001:claims.json"],
+            artifact_ids=["task-001:claims.json"],
+            findings=["unexpected observation"],
+            required_actions=["review manually"],
+            reviewer_required=True,
+        )
+        decision = decision_from_checker(result)
+        self.assertEqual(decision.decision, "require_review")
+
 
 if __name__ == "__main__":
     unittest.main()

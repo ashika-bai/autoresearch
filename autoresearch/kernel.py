@@ -99,8 +99,8 @@ class RunControllerKernel:
             checker_result = EvidenceChecker(checker_version).run(
                 checker_input, store=self.store
             )
-        append_checker_result(self.checker_results_path, checker_result)
         self._validate_checker_result(checker_result, checker_input, checker_specs)
+        append_checker_result(self.checker_results_path, checker_result)
 
         evidence_spec = checker_specs.get("evidence_checker")
         owner_plugin_id = (
@@ -396,6 +396,9 @@ class RunControllerKernel:
         checker_input: CheckerInput,
         checker_specs: dict[str, "CheckerSpec"],
     ) -> None:
+        from autoresearch.artifacts import sha256_text
+        import json
+
         if result.checker_id != checker_input.checker_id:
             raise ValidationError(
                 f"CheckerResult.checker_id {result.checker_id!r} "
@@ -414,6 +417,32 @@ class RunControllerKernel:
                 f"does not match CheckerInput.task_id "
                 f"{checker_input.task_id!r}"
             )
+
+        expected_input_hash = sha256_text(
+            json.dumps(checker_input.to_dict(), sort_keys=True)
+        )
+        if result.input_hash != expected_input_hash:
+            raise ValidationError(
+                f"CheckerResult.input_hash {result.input_hash!r} "
+                f"does not match expected hash {expected_input_hash[:12]}..."
+            )
+
+        produced_set = set(checker_input.produced_artifacts)
+        result_artifact_set = set(result.artifact_ids)
+        if result_artifact_set != produced_set:
+            raise ValidationError(
+                f"CheckerResult.artifact_ids {sorted(result_artifact_set)} "
+                f"does not match produced_artifacts {sorted(produced_set)}"
+            )
+
+        evidence_set = set(checker_input.evidence_ids)
+        result_evidence_set = set(result.evidence_ids)
+        if result_evidence_set != evidence_set:
+            raise ValidationError(
+                f"CheckerResult.evidence_ids {sorted(result_evidence_set)} "
+                f"does not match CheckerInput.evidence_ids {sorted(evidence_set)}"
+            )
+
         spec = checker_specs.get(checker_input.checker_id)
         if spec is not None:
             if result.failure_policy != spec.on_execution_failure:
@@ -428,6 +457,29 @@ class RunControllerKernel:
                     f"CheckerResult.checker_version "
                     f"{result.checker_version!r} does not match "
                     f"CheckerSpec.version {spec.version!r}"
+                )
+
+        # Pass result must be genuinely clean
+        if result.finding_status == "pass":
+            if result.reviewer_required:
+                raise ValidationError(
+                    "CheckerResult.finding_status='pass' but "
+                    "reviewer_required=True"
+                )
+            if result.affected_claims:
+                raise ValidationError(
+                    "CheckerResult.finding_status='pass' but "
+                    "affected_claims is non-empty"
+                )
+            if result.findings:
+                raise ValidationError(
+                    "CheckerResult.finding_status='pass' but "
+                    "findings is non-empty"
+                )
+            if result.required_actions:
+                raise ValidationError(
+                    "CheckerResult.finding_status='pass' but "
+                    "required_actions is non-empty"
                 )
 
     def _write_run_state(self, task_status: str) -> None:
