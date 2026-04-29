@@ -250,4 +250,19 @@ class RestrictedArtifactStore:
         return self._store.committed_path_for(artifact_id)
 
     def read_committed_json(self, path: str) -> dict[str, Any]:
+        # Resolve the path to its registered artifact_id and verify it's allowed.
+        # The underlying store already maps path -> registry entry; we repeat the
+        # lookup here so we can gate on artifact_id before delegating the read.
+        from pathlib import Path as _Path
+        artifact_path = _Path(path).resolve()
+        registry = self._store._read_registry()
+        for entry in registry.values():
+            if str(_Path(entry["path"]).resolve()) == str(artifact_path):
+                artifact_id = entry["artifact_id"]
+                if artifact_id not in self._allowed:
+                    raise StagingReadError(
+                        f"agent may not read committed artifact {artifact_id!r} "
+                        f"outside envelope.input_artifacts"
+                    )
+                break
         return self._store.read_committed_json(path)

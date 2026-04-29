@@ -156,14 +156,24 @@ class Phase2WorkflowTests(unittest.TestCase):
 
         class RawReadingIdeaLead(IdeaLeadMockAgent):
             def run(self, envelope, store):
-                # Attempt to read a raw ResearchLead artifact directly through the store.
-                # The restricted store must block this with StagingReadError.
+                # Attempt a direct ID-based read — must be blocked.
                 raw_id = "research-task:source_claims.json"
                 path = store.committed_path_for(raw_id)
-                # If committed_path_for returned a path, read it — but the restricted
-                # store must raise before we get here.
                 if path is not None:
                     store.read_committed_json(path)
+                return super().run(envelope, store)
+
+        class PathBypassIdeaLead(IdeaLeadMockAgent):
+            def run(self, envelope, store):
+                # Derive a raw artifact path from the allowed synthesis path.
+                synth_path = store.committed_path_for(
+                    "research-task:lead_synthesis/research_synthesis.json"
+                )
+                if synth_path is not None:
+                    raw_path = synth_path.replace(
+                        "lead_synthesis/research_synthesis.json", "source_claims.json"
+                    )
+                    store.read_committed_json(raw_path)
                 return super().run(envelope, store)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -177,8 +187,13 @@ class Phase2WorkflowTests(unittest.TestCase):
             idea_spec = kernel._phase2_idea_task_spec()
             kernel._validate_phase2_handoff(idea_spec.input_artifacts)
 
+            # ID-based raw read must be blocked.
             with self.assertRaisesRegex(StagingReadError, "outside envelope"):
                 kernel._run_task_spec(RawReadingIdeaLead("IdeaLead"), idea_spec)
+
+            # Path-derived bypass must also be blocked.
+            with self.assertRaisesRegex(StagingReadError, "outside envelope"):
+                kernel._run_task_spec(PathBypassIdeaLead("IdeaLead"), idea_spec)
 
     def test_idea_lead_blocked_when_evidence_ids_reference_raw_research_artifact(self):
         from autoresearch.agents import IdeaLeadMockAgent, ResearchLeadMockAgent
