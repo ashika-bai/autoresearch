@@ -4,7 +4,7 @@ import hashlib
 import json
 import shutil
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from autoresearch.ledger import append_record
@@ -21,6 +21,28 @@ class HashMismatchError(RuntimeError):
 
 def sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def validate_task_id(task_id: str) -> None:
+    if ".." in task_id or "/" in task_id or "\\" in task_id:
+        raise ValueError(
+            f"task_id {task_id!r} contains path traversal characters"
+        )
+
+
+def validate_artifact_filename(filename: str) -> PurePosixPath:
+    if "\\" in filename:
+        raise ValueError(
+            f"filename {filename!r} contains path traversal characters"
+        )
+    pure = PurePosixPath(filename)
+    if pure.is_absolute() or not pure.parts:
+        raise ValueError(f"filename {filename!r} must be relative")
+    if any(part in {"", ".", ".."} for part in pure.parts):
+        raise ValueError(
+            f"filename {filename!r} contains path traversal characters"
+        )
+    return pure
 
 
 @dataclass(frozen=True)
@@ -44,16 +66,10 @@ class ArtifactStore:
             self.registry_path.write_text("{}", encoding="utf-8")
 
     def stage_json(self, task_id: str, filename: str, payload: dict[str, Any]) -> StagedArtifact:
-        if ".." in filename or "/" in filename or "\\" in filename:
-            raise ValueError(
-                f"filename {filename!r} contains path traversal characters"
-            )
-        if ".." in task_id or "/" in task_id or "\\" in task_id:
-            raise ValueError(
-                f"task_id {task_id!r} contains path traversal characters"
-            )
-        artifact_id = f"{task_id}:{filename}"
-        path = (self.staging_dir / task_id / filename).resolve()
+        validate_task_id(task_id)
+        safe_filename = validate_artifact_filename(filename)
+        artifact_id = f"{task_id}:{safe_filename.as_posix()}"
+        path = (self.staging_dir / task_id / Path(*safe_filename.parts)).resolve()
         if self.staging_dir not in path.parents and path != self.staging_dir:
             raise ValueError(
                 f"staged path {path} escapes staging directory {self.staging_dir}"
@@ -79,14 +95,8 @@ class ArtifactStore:
                 f"artifact_id {staged.artifact_id!r} missing ':' separator"
             )
         task_id, filename = staged.artifact_id.split(":", 1)
-        if ".." in task_id or "/" in task_id or "\\" in task_id:
-            raise ValueError(
-                f"task_id {task_id!r} in artifact_id contains path traversal"
-            )
-        if ".." in filename or "/" in filename or "\\" in filename:
-            raise ValueError(
-                f"filename {filename!r} in artifact_id contains path traversal"
-            )
+        validate_task_id(task_id)
+        safe_filename = validate_artifact_filename(filename)
         if staged.produced_by_task != task_id:
             raise ValueError(
                 f"staged.produced_by_task {staged.produced_by_task!r} "
@@ -119,7 +129,7 @@ class ArtifactStore:
         )
 
         registry = self._read_registry()
-        destination = (self.committed_dir / task_id / filename).resolve()
+        destination = (self.committed_dir / task_id / Path(*safe_filename.parts)).resolve()
         if self.committed_dir not in destination.parents and destination != self.committed_dir:
             raise ValueError(
                 f"commit destination {destination} escapes committed directory"

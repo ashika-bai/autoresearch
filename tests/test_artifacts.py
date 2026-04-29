@@ -140,14 +140,15 @@ class ArtifactTests(unittest.TestCase):
                     {"claims": ["claim-001"]},
                 )
 
-    def test_stage_json_rejects_slash_in_filename(self):
+    def test_stage_json_accepts_slash_in_nested_filename(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = ArtifactStore(Path(tmp))
-            with self.assertRaises(ValueError):
-                store.stage_json(
-                    "task-001", "subdir/claims.json",
-                    {"claims": ["claim-001"]},
-                )
+            staged = store.stage_json(
+                "task-001", "subdir/claims.json",
+                {"claims": ["claim-001"]},
+            )
+            self.assertIn("subdir/claims.json", staged.artifact_id)
+            self.assertTrue(Path(staged.path).exists())
 
     def test_stage_json_rejects_traversal_in_task_id(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -190,6 +191,37 @@ class ArtifactTests(unittest.TestCase):
             )
             with self.assertRaises(ValueError):
                 store.commit(forged)
+
+    def test_stage_json_accepts_safe_nested_artifact_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ArtifactStore(Path(tmp))
+
+            staged = store.stage_json(
+                "research-task",
+                "lead_synthesis/research_synthesis.json",
+                {"claims": ["research-synthesis-accepted"]},
+            )
+            artifact = store.commit(staged)
+
+            self.assertEqual(
+                artifact.artifact_id,
+                "research-task:lead_synthesis/research_synthesis.json",
+            )
+            data = store.read_committed_json(artifact.path)
+            self.assertEqual(data["claims"], ["research-synthesis-accepted"])
+
+    def test_stage_json_rejects_nested_path_traversal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ArtifactStore(Path(tmp))
+
+            with self.assertRaises(ValueError):
+                store.stage_json("research-task", "lead_synthesis/../claims.json", {})
+
+            with self.assertRaises(ValueError):
+                store.stage_json("research-task", "/absolute/claims.json", {})
+
+            with self.assertRaises(ValueError):
+                store.stage_json("research-task", "lead_synthesis\\claims.json", {})
 
 
 if __name__ == "__main__":
