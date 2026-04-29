@@ -125,28 +125,31 @@ class RunControllerKernel:
                 result.claims, committed
             )
             if missing:
+                gate_result = CheckerResult(
+                    checker_id="kernel.evidence_gate",
+                    checker_version="0.7.0",
+                    run_id=self.run_id,
+                    task_id=result.task_id,
+                    input_hash="",
+                    execution_status="completed",
+                    finding_status="blocking",
+                    severity="blocking",
+                    failure_policy="block",
+                    affected_claims=missing,
+                    evidence_ids=result.evidence_ids,
+                    artifact_ids=[a.artifact_id for a in committed],
+                    findings=[
+                        f"claim {c!r} not found in committed artifacts"
+                        for c in missing
+                    ],
+                    required_actions=["publish only claims from artifacts"],
+                    reviewer_required=True,
+                )
+                append_checker_result(
+                    self.checker_results_path, gate_result
+                )
                 decision = decision_from_checker(
-                    CheckerResult(
-                        checker_id="kernel.evidence_gate",
-                        checker_version="0.7.0",
-                        run_id=self.run_id,
-                        task_id=result.task_id,
-                        input_hash="",
-                        execution_status="completed",
-                        finding_status="blocking",
-                        severity="blocking",
-                        failure_policy="block",
-                        affected_claims=missing,
-                        evidence_ids=result.evidence_ids,
-                        artifact_ids=[a.artifact_id for a in committed],
-                        findings=[
-                            f"claim {c!r} not found in committed artifacts"
-                            for c in missing
-                        ],
-                        required_actions=["publish only claims from artifacts"],
-                        reviewer_required=True,
-                    ),
-                    plugin_id="kernel.evidence_gate",
+                    gate_result, plugin_id="kernel.evidence_gate"
                 )
                 append_record(
                     self.ledger_path,
@@ -213,48 +216,52 @@ class RunControllerKernel:
         )
 
     def _write_bootstrap_files(self) -> None:
-        (self.run_dir / "run_manifest.md").write_text(
-            "# Phase 1 Run\n", encoding="utf-8"
-        )
+        manifest = self.run_dir / "run_manifest.md"
+        if not manifest.exists():
+            manifest.write_text("# Phase 1 Run\n", encoding="utf-8")
 
-        plugin_spec = PluginSpec(
-            plugin_id="checker_plugin",
-            owner="autoresearch",
-            hooks=["after_task_submission"],
-            required=True,
-            timeout_seconds=30,
-            on_execution_failure="fail_closed",
-        )
-        (self.run_dir / "plugin_registry.json").write_text(
-            json.dumps(
-                {plugin_spec.plugin_id: plugin_spec.to_dict()},
-                sort_keys=True,
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
+        plugin_registry = self.run_dir / "plugin_registry.json"
+        if not plugin_registry.exists():
+            plugin_spec = PluginSpec(
+                plugin_id="checker_plugin",
+                owner="autoresearch",
+                hooks=["after_task_submission"],
+                required=True,
+                timeout_seconds=30,
+                on_execution_failure="fail_closed",
+            )
+            plugin_registry.write_text(
+                json.dumps(
+                    {plugin_spec.plugin_id: plugin_spec.to_dict()},
+                    sort_keys=True,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
 
-        checker_spec = CheckerSpec(
-            checker_id="evidence_checker",
-            version="1.0.0",
-            owner_plugin_id="checker_plugin",
-            checker_type="deterministic",
-            applies_to=["claims"],
-            required=True,
-            input_schema_version="0.6.1",
-            output_schema_version="0.6.1",
-            timeout_seconds=30,
-            retry_policy="none",
-            on_execution_failure="block",
-        )
-        (self.run_dir / "checker_registry.json").write_text(
-            json.dumps(
-                {checker_spec.checker_id: checker_spec.to_dict()},
-                sort_keys=True,
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
+        checker_registry = self.run_dir / "checker_registry.json"
+        if not checker_registry.exists():
+            checker_spec = CheckerSpec(
+                checker_id="evidence_checker",
+                version="1.0.0",
+                owner_plugin_id="checker_plugin",
+                checker_type="deterministic",
+                applies_to=["claims"],
+                required=True,
+                input_schema_version="0.6.1",
+                output_schema_version="0.6.1",
+                timeout_seconds=30,
+                retry_policy="none",
+                on_execution_failure="block",
+            )
+            checker_registry.write_text(
+                json.dumps(
+                    {checker_spec.checker_id: checker_spec.to_dict()},
+                    sort_keys=True,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
 
     def _read_checker_registry(self) -> dict[str, CheckerSpec]:
         registry_path = self.run_dir / "checker_registry.json"
