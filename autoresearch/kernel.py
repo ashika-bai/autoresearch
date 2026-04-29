@@ -40,11 +40,6 @@ class RunControllerKernel:
     ) -> dict[str, str]:
         envelope = self._message_envelope(agent.agent_id)
 
-        # Idempotency: if task already has a terminal state, return it
-        existing = self._check_existing_task_state(envelope.task_id)
-        if existing is not None:
-            return existing
-
         # Validate required checkers and plugins before dispatch
         checker_specs = self._read_checker_registry()
         self._validate_required_checkers(checker_specs, envelope.checker_ids)
@@ -53,6 +48,12 @@ class RunControllerKernel:
         self._validate_registry_bindings(
             checker_specs, plugin_specs, envelope.checker_ids
         )
+
+        # Idempotency: if task already has a terminal state, return it
+        # (only after registry integrity has been confirmed)
+        existing = self._check_existing_task_state(envelope.task_id)
+        if existing is not None:
+            return existing
 
         append_record(
             self.ledger_path,
@@ -242,14 +243,27 @@ class RunControllerKernel:
         from autoresearch.ledger import read_records
 
         records = read_records(self.ledger_path)
-        for record in records:
+        last_accepted: int | None = None
+        last_rejected: int | None = None
+        for idx, record in enumerate(records):
             if record.get("task_id") != task_id:
                 continue
             state = record.get("state")
             if state == "ACCEPTED":
-                return {"task_status": "ACCEPTED"}
-            if state == "REJECTED":
-                return {"task_status": "REJECTED"}
+                last_accepted = idx
+            elif state == "REJECTED":
+                last_rejected = idx
+
+        if last_accepted is not None and last_rejected is not None:
+            raise ValidationError(
+                f"task {task_id!r} has conflicting terminal states "
+                f"(ACCEPTED at line {last_accepted}, "
+                f"REJECTED at line {last_rejected})"
+            )
+        if last_accepted is not None:
+            return {"task_status": "ACCEPTED"}
+        if last_rejected is not None:
+            return {"task_status": "REJECTED"}
         return None
 
     def _run_has_existing_state(self) -> bool:
