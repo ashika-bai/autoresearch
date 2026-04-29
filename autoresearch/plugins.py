@@ -15,7 +15,11 @@ class EvidenceChecker:
         self.version = version
         self.fail_execution = fail_execution
 
-    def run(self, checker_input: CheckerInput) -> CheckerResult:
+    def run(
+        self,
+        checker_input: CheckerInput,
+        store: object | None = None,
+    ) -> CheckerResult:
         input_hash = sha256_text(json.dumps(checker_input.to_dict(), sort_keys=True))
 
         if self.fail_execution:
@@ -82,6 +86,92 @@ class EvidenceChecker:
                 required_actions=["attach valid evidence before acceptance"],
                 reviewer_required=True,
             )
+
+        # Verify each claim exists in at least one evidence artifact
+        if store is not None:
+            all_artifact_claims: set[str] = set()
+            for eid in checker_input.evidence_ids:
+                artifact_path = store.committed_path_for(eid)
+                if artifact_path is None:
+                    return CheckerResult(
+                        checker_id=self.checker_id,
+                        checker_version=self.version,
+                        run_id=checker_input.run_id,
+                        task_id=checker_input.task_id,
+                        input_hash=input_hash,
+                        execution_status="completed",
+                        finding_status="blocking",
+                        severity="blocking",
+                        failure_policy="block",
+                        affected_claims=list(checker_input.claims),
+                        evidence_ids=[],
+                        artifact_ids=checker_input.produced_artifacts,
+                        findings=[
+                            f"evidence artifact {eid!r} not in registry"
+                        ],
+                        required_actions=[
+                            "ensure evidence artifacts are committed"
+                        ],
+                        reviewer_required=True,
+                    )
+                try:
+                    artifact_data = store.read_committed_json(
+                        artifact_path
+                    )
+                    if isinstance(artifact_data, dict):
+                        all_artifact_claims.update(
+                            artifact_data.get("claims", [])
+                        )
+                except Exception:
+                    return CheckerResult(
+                        checker_id=self.checker_id,
+                        checker_version=self.version,
+                        run_id=checker_input.run_id,
+                        task_id=checker_input.task_id,
+                        input_hash=input_hash,
+                        execution_status="completed",
+                        finding_status="blocking",
+                        severity="blocking",
+                        failure_policy="block",
+                        affected_claims=list(checker_input.claims),
+                        evidence_ids=[],
+                        artifact_ids=checker_input.produced_artifacts,
+                        findings=[
+                            f"cannot read evidence artifact {eid!r}"
+                        ],
+                        required_actions=[
+                            "ensure evidence artifacts are committed"
+                        ],
+                        reviewer_required=True,
+                    )
+
+            missing_claims = [
+                c for c in checker_input.claims
+                if c not in all_artifact_claims
+            ]
+            if missing_claims:
+                return CheckerResult(
+                    checker_id=self.checker_id,
+                    checker_version=self.version,
+                    run_id=checker_input.run_id,
+                    task_id=checker_input.task_id,
+                    input_hash=input_hash,
+                    execution_status="completed",
+                    finding_status="blocking",
+                    severity="blocking",
+                    failure_policy="block",
+                    affected_claims=missing_claims,
+                    evidence_ids=[],
+                    artifact_ids=checker_input.produced_artifacts,
+                    findings=[
+                        f"claim {c!r} not found in evidence artifacts"
+                        for c in missing_claims
+                    ],
+                    required_actions=[
+                        "publish only claims that exist in evidence artifacts"
+                    ],
+                    reviewer_required=True,
+                )
 
         return CheckerResult(
             checker_id=self.checker_id,

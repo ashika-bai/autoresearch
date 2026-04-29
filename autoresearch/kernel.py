@@ -92,11 +92,13 @@ class RunControllerKernel:
         )
 
         if checker is not None:
-            checker_result = checker.run(checker_input)
+            checker_result = checker.run(checker_input, store=self.store)
         else:
             checker_spec = checker_specs.get("evidence_checker")
             checker_version = checker_spec.version if checker_spec else "1.0.0"
-            checker_result = EvidenceChecker(checker_version).run(checker_input)
+            checker_result = EvidenceChecker(checker_version).run(
+                checker_input, store=self.store
+            )
         append_checker_result(self.checker_results_path, checker_result)
         evidence_spec = checker_specs.get("evidence_checker")
         owner_plugin_id = (
@@ -338,12 +340,28 @@ class RunControllerKernel:
                 f"does not match envelope.receiver {envelope.receiver!r}"
             )
 
+        expected_ids = {
+            f"{envelope.task_id}:{name}"
+            for name in envelope.expected_artifacts
+        }
         staged_ids = {s.artifact_id for s in staged}
+        if staged_ids != expected_ids:
+            raise ValidationError(
+                f"staged artifact ids {sorted(staged_ids)} "
+                f"do not match envelope.expected_artifacts {sorted(expected_ids)}"
+            )
         result_ids = set(result.produced_artifacts)
         if staged_ids != result_ids:
             raise ValidationError(
                 f"TaskResult.produced_artifacts {sorted(result_ids)} "
                 f"does not match staged artifact ids {sorted(staged_ids)}"
+            )
+
+        event_types = [e.event_type for e in events]
+        if result.task_event_ids != event_types:
+            raise ValidationError(
+                f"TaskResult.task_event_ids {result.task_event_ids} "
+                f"does not match emitted event types {event_types}"
             )
 
         for item in staged:

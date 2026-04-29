@@ -186,6 +186,12 @@ class ArtifactStore:
     def _read_registry(self) -> dict[str, Any]:
         return json.loads(self.registry_path.read_text(encoding="utf-8"))
 
+    def committed_path_for(self, artifact_id: str) -> str | None:
+        """Return the committed path for an artifact ID, or None if not found."""
+        registry = self._read_registry()
+        entry = registry.get(artifact_id)
+        return entry["path"] if entry else None
+
     def _write_protocol(
         self,
         artifact_id: str,

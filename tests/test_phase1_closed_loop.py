@@ -473,6 +473,143 @@ class Phase1ClosedLoopTests(unittest.TestCase):
                 kernel.run_task(MockAgent("MockAgent", supported=True))
             self.assertIn("does not match", str(ctx.exception))
 
+    # --- Claim content verification tests (Fix R) ---
+
+    def test_claim_not_in_artifact_is_blocked(self):
+        """Claims must exist in committed evidence artifact content."""
+        from autoresearch.artifacts import ArtifactStore
+        from autoresearch.schemas import AcceptanceCriteria, CheckerInput
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ArtifactStore(Path(tmp))
+            staged = store.stage_json(
+                "task-001", "claims.json",
+                {"claims": ["artifact-claim"], "agent_id": "MockAgent"},
+            )
+            store.commit(staged)
+
+            from autoresearch.plugins import EvidenceChecker
+            checker = EvidenceChecker(version="1.0.0")
+            result = checker.run(
+                CheckerInput(
+                    checker_id="evidence_checker",
+                    run_id="run-001",
+                    task_id="task-001",
+                    phase="phase1",
+                    input_artifacts=[],
+                    produced_artifacts=["task-001:claims.json"],
+                    evidence_ids=["task-001:claims.json"],
+                    claims=["published-claim-not-in-artifact"],
+                    acceptance_criteria=AcceptanceCriteria(
+                        must=["claim has evidence"],
+                        should=[],
+                        must_not=["publish unsupported claim"],
+                    ),
+                    protocol_id=None,
+                    source_task_event_ids=["event-001"],
+                ),
+                store=store,
+            )
+            self.assertEqual(result.finding_status, "blocking")
+            self.assertIn("not found in evidence", result.findings[0])
+
+    def test_claim_in_artifact_passes_content_check(self):
+        """Claims matching artifact content pass with store validation."""
+        from autoresearch.artifacts import ArtifactStore
+        from autoresearch.schemas import AcceptanceCriteria, CheckerInput
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ArtifactStore(Path(tmp))
+            staged = store.stage_json(
+                "task-001", "claims.json",
+                {"claims": ["claim-001"], "agent_id": "MockAgent"},
+            )
+            store.commit(staged)
+
+            from autoresearch.plugins import EvidenceChecker
+            checker = EvidenceChecker(version="1.0.0")
+            result = checker.run(
+                CheckerInput(
+                    checker_id="evidence_checker",
+                    run_id="run-001",
+                    task_id="task-001",
+                    phase="phase1",
+                    input_artifacts=[],
+                    produced_artifacts=["task-001:claims.json"],
+                    evidence_ids=["task-001:claims.json"],
+                    claims=["claim-001"],
+                    acceptance_criteria=AcceptanceCriteria(
+                        must=["claim has evidence"],
+                        should=[],
+                        must_not=["publish unsupported claim"],
+                    ),
+                    protocol_id=None,
+                    source_task_event_ids=["event-001"],
+                ),
+                store=store,
+            )
+            self.assertEqual(result.finding_status, "pass")
+
+    # --- expected_artifacts enforcement test (Fix S) ---
+
+    def test_unexpected_artifact_is_rejected(self):
+        """Staged artifact not in envelope.expected_artifacts must block."""
+        from autoresearch.artifacts import ArtifactStore, StagedArtifact
+        from autoresearch.schemas import TaskResult
+
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-020")
+            agent = MockAgent("MockAgent", supported=True)
+            envelope = kernel._message_envelope(agent.agent_id)
+            result, staged, events = agent.run(envelope, kernel.store)
+            # Forge staged with unexpected artifact
+            forged_staged = [
+                StagedArtifact(
+                    artifact_id="task-001:unexpected.json",
+                    path=staged[0].path,
+                    expected_sha256=staged[0].expected_sha256,
+                    produced_by_task="task-001",
+                )
+            ]
+            with self.assertRaises(ValidationError) as ctx:
+                kernel._validate_agent_output(
+                    result, forged_staged, events, envelope, agent
+                )
+            self.assertIn("expected_artifacts", str(ctx.exception))
+
+    # --- task_event_ids binding test (Fix T) ---
+
+    def test_forged_task_event_ids_is_rejected(self):
+        """TaskResult.task_event_ids must match actual emitted events."""
+        from autoresearch.schemas import TaskResult
+
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-021")
+            agent = MockAgent("MockAgent", supported=True)
+            envelope = kernel._message_envelope(agent.agent_id)
+            result, staged, events = agent.run(envelope, kernel.store)
+            forged = TaskResult(
+                run_id=result.run_id,
+                task_id=result.task_id,
+                agent_id=result.agent_id,
+                signal=result.signal,
+                produced_artifacts=result.produced_artifacts,
+                evidence_ids=result.evidence_ids,
+                claims=result.claims,
+                failed_attempts=result.failed_attempts,
+                assumptions=result.assumptions,
+                uncertainty=result.uncertainty,
+                shortcut_risks=result.shortcut_risks,
+                self_check=result.self_check,
+                criteria_check=result.criteria_check,
+                task_event_ids=["fake-event-id"],
+            )
+            with self.assertRaises(ValidationError) as ctx:
+                kernel._validate_agent_output(
+                    forged, staged, events, envelope, agent
+                )
+            self.assertIn("task_event_ids", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()
