@@ -1,6 +1,6 @@
 # Autoresearch Implementation Plan
 
-Status: Phase 1 implemented, later phases planned.
+Status: Phase 1 and Phase 2 implemented, later phases planned.
 Version: 0.7.0.
 Date: 2026-04-29.
 
@@ -122,6 +122,10 @@ ResearchLead -> IdeaLead -> lead_synthesis
 Mock agents still produce deterministic outputs, but they now create source claims, evidence records, hypotheses, and synthesis artifacts.
 
 Phase 2 does not automatically create revision tasks. It must preserve rejected claims, checker `required_actions`, and low-confidence findings so a later revision loop can create new attempts without reconstructing context from prose.
+
+### Current Status
+
+Phase 2 is implemented as a deterministic local ResearchLead to IdeaLead workflow. It preserves accepted synthesis handoffs, rejected claims, low-confidence findings, and checker required actions. Automatic revision task creation remains deferred.
 
 ### Included
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0 - 2026-04-29
+
+- Add deterministic Phase 2 ResearchLead to IdeaLead workflow.
+- Add Phase 2 schemas for source claims, evidence graphs, hypotheses, mechanism designs, and lead synthesis artifacts.
+- Add Phase 2 graph, synthesis, and hypothesis reference checkers.
+- Add Handoff Gate and Lead Synthesis Gate enforcement for accepted synthesis consumption.
+- Preserve rejected claims, low-confidence findings, and checker required actions in synthesis artifacts.
+
 ## 0.7.0 - 2026-04-28
 
 - Add Phase 1 minimal closed-loop runtime with deterministic mock agent.

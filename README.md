@@ -22,6 +22,8 @@ Phase 1 implements a deterministic local control-plane slice:
 
 Implemented safety behavior includes schema validation, registry validation, artifact path and hash checks, checker input hash validation, kernel-level claim re-verification, cached task idempotency, and fail-closed existing-run recovery checks.
 
+- Phase 2 adds a deterministic ResearchLead to IdeaLead workflow. ResearchLead produces source claims, an evidence graph, and research synthesis; IdeaLead consumes accepted research synthesis and produces hypotheses, mechanism designs, and idea synthesis.
+
 ## Document Map
 
 - `docs/architecture/v2.md` - system architecture.
@@ -29,6 +31,7 @@ Implemented safety behavior includes schema validation, registry validation, art
 - `docs/architecture/git-permissions.md` - Git permissions and branch protection model.
 - `docs/architecture/prompt-strategy.md` - prompt strategy against shortcut behavior.
 - `docs/implementation/phase-1-closed-loop.md` - implemented Phase 1 modules, data flow, and audit behavior.
+- `docs/implementation/phase-2-single-research-workflow.md` - implemented Phase 2 workflow, handoff gates, and synthesis behavior.
 - `docs/mvp/minimal-closed-loop.md` - minimal closed-loop design and completion definition.
 - `docs/roadmap/implementation-plan.md` - phased implementation plan.
 - `docs/roadmap/phase-gates.md` - phase entry and exit gates.
