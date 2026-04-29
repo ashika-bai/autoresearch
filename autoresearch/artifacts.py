@@ -73,11 +73,35 @@ class ArtifactStore:
         return staged
 
     def commit(self, staged: StagedArtifact) -> Artifact:
-        source = Path(staged.path).resolve()
-        if self.staging_dir not in source.parents and source != self.staging_dir:
+        # Validate artifact_id components have no path traversal
+        if ":" not in staged.artifact_id:
             raise ValueError(
-                f"commit source {source} is not under staging directory"
+                f"artifact_id {staged.artifact_id!r} missing ':' separator"
             )
+        task_id, filename = staged.artifact_id.split(":", 1)
+        if ".." in task_id or "/" in task_id or "\\" in task_id:
+            raise ValueError(
+                f"task_id {task_id!r} in artifact_id contains path traversal"
+            )
+        if ".." in filename or "/" in filename or "\\" in filename:
+            raise ValueError(
+                f"filename {filename!r} in artifact_id contains path traversal"
+            )
+        if staged.produced_by_task != task_id:
+            raise ValueError(
+                f"staged.produced_by_task {staged.produced_by_task!r} "
+                f"does not match task_id {task_id!r} from artifact_id"
+            )
+
+        # Validate source is under staging/{task_id}/
+        source = Path(staged.path).resolve()
+        expected_staging = (self.staging_dir / task_id).resolve()
+        if expected_staging not in source.parents and source != expected_staging:
+            raise ValueError(
+                f"commit source {source} is not under "
+                f"staging directory for task {task_id!r}"
+            )
+
         text = source.read_text(encoding="utf-8")
         digest = sha256_text(text)
 
@@ -95,8 +119,11 @@ class ArtifactStore:
         )
 
         registry = self._read_registry()
-        task_id, filename = staged.artifact_id.split(":", 1)
-        destination = self.committed_dir / task_id / filename
+        destination = (self.committed_dir / task_id / filename).resolve()
+        if self.committed_dir not in destination.parents and destination != self.committed_dir:
+            raise ValueError(
+                f"commit destination {destination} escapes committed directory"
+            )
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, destination)
 

@@ -158,6 +158,39 @@ class ArtifactTests(unittest.TestCase):
                     {"claims": ["claim-001"]},
                 )
 
+    def test_commit_rejects_traversal_in_artifact_id_filename(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ArtifactStore(Path(tmp))
+            staged = store.stage_json(
+                "task-001", "claims.json", {"claims": ["claim-001"]}
+            )
+            # Forge a StagedArtifact with a traversal artifact_id
+            from autoresearch.artifacts import StagedArtifact
+            forged = StagedArtifact(
+                artifact_id="task-001:../../../run_manifest.md",
+                path=staged.path,
+                expected_sha256=staged.expected_sha256,
+                produced_by_task="task-001",
+            )
+            with self.assertRaises(ValueError):
+                store.commit(forged)
+
+    def test_commit_rejects_produced_by_task_mismatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ArtifactStore(Path(tmp))
+            staged = store.stage_json(
+                "task-001", "claims.json", {"claims": ["claim-001"]}
+            )
+            from autoresearch.artifacts import StagedArtifact
+            forged = StagedArtifact(
+                artifact_id="task-002:claims.json",
+                path=staged.path,
+                expected_sha256=staged.expected_sha256,
+                produced_by_task="task-001",
+            )
+            with self.assertRaises(ValueError):
+                store.commit(forged)
+
 
 if __name__ == "__main__":
     unittest.main()

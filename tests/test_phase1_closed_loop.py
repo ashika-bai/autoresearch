@@ -320,6 +320,48 @@ class Phase1ClosedLoopTests(unittest.TestCase):
             self.assertTrue(len(decisions) > 0)
             self.assertEqual(decisions[0].get("plugin_id"), "alt_plugin")
 
+    def test_required_checker_with_optional_owner_blocks(self):
+        """Required checker owned by required=False plugin must block."""
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-015")
+            # Plugin with required=False
+            plugin_bogus = {
+                "optional_owner": {
+                    "plugin_id": "optional_owner",
+                    "owner": "autoresearch",
+                    "hooks": ["after_task_submission"],
+                    "required": False,
+                    "timeout_seconds": 30,
+                    "on_execution_failure": "fail_closed",
+                }
+            }
+            (Path(tmp) / "plugin_registry.json").write_text(
+                json.dumps(plugin_bogus, indent=2), encoding="utf-8"
+            )
+            # Checker requires optional_owner
+            checker_bogus = {
+                "evidence_checker": {
+                    "checker_id": "evidence_checker",
+                    "version": "1.0.0",
+                    "owner_plugin_id": "optional_owner",
+                    "checker_type": "deterministic",
+                    "applies_to": ["claims"],
+                    "required": True,
+                    "input_schema_version": "0.6.1",
+                    "output_schema_version": "0.6.1",
+                    "timeout_seconds": 30,
+                    "retry_policy": "none",
+                    "on_execution_failure": "block",
+                }
+            }
+            (Path(tmp) / "checker_registry.json").write_text(
+                json.dumps(checker_bogus, indent=2), encoding="utf-8"
+            )
+
+            with self.assertRaises(ValidationError) as ctx:
+                kernel.run_task(MockAgent("MockAgent", supported=True))
+            self.assertIn("required=False", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

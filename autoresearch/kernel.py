@@ -274,6 +274,12 @@ class RunControllerKernel:
                     f"{owner_id!r} which is not in plugin_registry.json"
                 )
             owner = plugin_specs[owner_id]
+            if spec.required and not owner.required:
+                raise ValidationError(
+                    f"required checker {checker_id!r} is owned by plugin "
+                    f"{owner_id!r} which is marked required=False. "
+                    f"A required checker's owner plugin must also be required."
+                )
             if not owner.hooks:
                 raise ValidationError(
                     f"plugin {owner_id!r} (owner of checker {checker_id!r}) "
