@@ -40,6 +40,11 @@ class RunControllerKernel:
     ) -> dict[str, str]:
         envelope = self._message_envelope(agent.agent_id)
 
+        # Idempotency: if task already has a terminal state, return it
+        existing = self._check_existing_task_state(envelope.task_id)
+        if existing is not None:
+            return existing
+
         # Validate required checkers and plugins before dispatch
         checker_specs = self._read_checker_registry()
         self._validate_required_checkers(checker_specs, envelope.checker_ids)
@@ -130,8 +135,13 @@ class RunControllerKernel:
                 gate_input = json.dumps(
                     {
                         "claims": result.claims,
-                        "artifact_ids": [
-                            a.artifact_id for a in committed
+                        "evidence_ids": result.evidence_ids,
+                        "artifacts": [
+                            {
+                                "artifact_id": a.artifact_id,
+                                "sha256": a.sha256,
+                            }
+                            for a in committed
                         ],
                     },
                     sort_keys=True,
@@ -225,6 +235,22 @@ class RunControllerKernel:
             budget={},
             deadline=None,
         )
+
+    def _check_existing_task_state(
+        self, task_id: str
+    ) -> dict[str, str] | None:
+        from autoresearch.ledger import read_records
+
+        records = read_records(self.ledger_path)
+        for record in records:
+            if record.get("task_id") != task_id:
+                continue
+            state = record.get("state")
+            if state == "ACCEPTED":
+                return {"task_status": "ACCEPTED"}
+            if state == "REJECTED":
+                return {"task_status": "REJECTED"}
+        return None
 
     def _run_has_existing_state(self) -> bool:
         markers = [

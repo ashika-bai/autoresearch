@@ -954,6 +954,48 @@ class Phase1ClosedLoopTests(unittest.TestCase):
                 RunControllerKernel(Path(tmp), run_id="run-031-reinit")
             self.assertIn("artifact_registry.json", str(ctx.exception))
 
+    # --- Idempotency test (Fix GG) ---
+
+    def test_rerun_on_accepted_task_returns_existing_state(self):
+        """Second run_task() on ACCEPTED task returns cached state, no duplicates."""
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-032")
+            outcome1 = kernel.run_task(MockAgent("MockAgent", supported=True))
+            self.assertEqual(outcome1["task_status"], "ACCEPTED")
+
+            ledger1 = read_records(Path(tmp) / "task_ledger.jsonl")
+            ledger_count1 = len(ledger1)
+
+            # Re-run same task
+            outcome2 = kernel.run_task(MockAgent("MockAgent", supported=True))
+            self.assertEqual(outcome2["task_status"], "ACCEPTED")
+
+            # Ledger must not have duplicate entries
+            ledger2 = read_records(Path(tmp) / "task_ledger.jsonl")
+            self.assertEqual(
+                len(ledger2), ledger_count1,
+                "re-run must not append duplicate ledger entries"
+            )
+
+    def test_rerun_on_rejected_task_returns_existing_state(self):
+        """Second run_task() on REJECTED task returns cached state, no duplicates."""
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-033")
+            outcome1 = kernel.run_task(MockAgent("MockAgent", supported=False))
+            self.assertEqual(outcome1["task_status"], "REJECTED")
+
+            ledger1 = read_records(Path(tmp) / "task_ledger.jsonl")
+            ledger_count1 = len(ledger1)
+
+            outcome2 = kernel.run_task(MockAgent("MockAgent", supported=False))
+            self.assertEqual(outcome2["task_status"], "REJECTED")
+
+            ledger2 = read_records(Path(tmp) / "task_ledger.jsonl")
+            self.assertEqual(
+                len(ledger2), ledger_count1,
+                "re-run must not append duplicate ledger entries"
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
