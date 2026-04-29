@@ -218,3 +218,36 @@ class ArtifactStore:
             status=status,
         )
         append_record(self.protocols_path, protocol.to_dict())
+
+
+class RestrictedArtifactStore:
+    """ArtifactStore wrapper that restricts committed reads to allowed artifact IDs.
+
+    Agents receive this restricted view so they cannot read committed artifacts
+    outside their envelope.input_artifacts. Staging is allowed for the current
+    task_id only.
+    """
+
+    def __init__(self, store: ArtifactStore, task_id: str, allowed_read_ids: list[str]):
+        self._store = store
+        self._task_id = task_id
+        self._allowed = set(allowed_read_ids)
+
+    def stage_json(self, task_id: str, filename: str, payload: dict[str, Any]) -> StagedArtifact:
+        if task_id != self._task_id:
+            raise ValueError(
+                f"agent may only stage artifacts for task {self._task_id!r}, "
+                f"not {task_id!r}"
+            )
+        return self._store.stage_json(task_id, filename, payload)
+
+    def committed_path_for(self, artifact_id: str) -> str | None:
+        if artifact_id not in self._allowed:
+            raise StagingReadError(
+                f"agent may not read committed artifact {artifact_id!r} "
+                f"outside envelope.input_artifacts"
+            )
+        return self._store.committed_path_for(artifact_id)
+
+    def read_committed_json(self, path: str) -> dict[str, Any]:
+        return self._store.read_committed_json(path)

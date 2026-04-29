@@ -1,7 +1,7 @@
 # Autoresearch Implementation Plan
 
 Status: Phase 1 and Phase 2 implemented, later phases planned.
-Version: 0.7.0.
+Version: 0.8.0.
 Date: 2026-04-29.
 
 ## Purpose

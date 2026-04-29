@@ -150,18 +150,43 @@ class Phase2WorkflowTests(unittest.TestCase):
             self.assertEqual(ledger_before, ledger_after)
 
 
-    def test_idea_lead_blocked_when_evidence_ids_reference_raw_research_artifact(self):
-        import tempfile
-        from pathlib import Path
+    def test_idea_lead_blocked_when_reading_raw_research_artifact_directly(self):
         from autoresearch.agents import IdeaLeadMockAgent, ResearchLeadMockAgent
-        from autoresearch.artifacts import ArtifactStore
-        from autoresearch.kernel import RunControllerKernel
-        from autoresearch.schemas import MessageEnvelope, TaskEvent, TaskResult, AcceptanceCriteria, ValidationError
+        from autoresearch.artifacts import StagingReadError
 
         class RawReadingIdeaLead(IdeaLeadMockAgent):
             def run(self, envelope, store):
+                # Attempt to read a raw ResearchLead artifact directly through the store.
+                # The restricted store must block this with StagingReadError.
+                raw_id = "research-task:source_claims.json"
+                path = store.committed_path_for(raw_id)
+                # If committed_path_for returned a path, read it — but the restricted
+                # store must raise before we get here.
+                if path is not None:
+                    store.read_committed_json(path)
+                return super().run(envelope, store)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-009")
+            kernel._ensure_phase2_registries()
+            research = kernel._run_task_spec(
+                ResearchLeadMockAgent("ResearchLead"),
+                kernel._phase2_research_task_spec(),
+            )
+            self.assertEqual(research["task_status"], "ACCEPTED")
+            idea_spec = kernel._phase2_idea_task_spec()
+            kernel._validate_phase2_handoff(idea_spec.input_artifacts)
+
+            with self.assertRaisesRegex(StagingReadError, "outside envelope"):
+                kernel._run_task_spec(RawReadingIdeaLead("IdeaLead"), idea_spec)
+
+    def test_idea_lead_blocked_when_evidence_ids_reference_raw_research_artifact(self):
+        from autoresearch.agents import IdeaLeadMockAgent, ResearchLeadMockAgent
+        from autoresearch.schemas import TaskResult
+
+        class EvidenceSmugglingIdeaLead(IdeaLeadMockAgent):
+            def run(self, envelope, store):
                 result, staged, events = super().run(envelope, store)
-                # Try to smuggle a raw ResearchLead artifact into evidence_ids
                 raw_id = "research-task:source_claims.json"
                 tampered = TaskResult(
                     run_id=result.run_id,
@@ -182,7 +207,7 @@ class Phase2WorkflowTests(unittest.TestCase):
                 return tampered, staged, events
 
         with tempfile.TemporaryDirectory() as tmp:
-            kernel = RunControllerKernel(Path(tmp), run_id="run-009")
+            kernel = RunControllerKernel(Path(tmp), run_id="run-010")
             kernel._ensure_phase2_registries()
             research = kernel._run_task_spec(
                 ResearchLeadMockAgent("ResearchLead"),
@@ -193,7 +218,7 @@ class Phase2WorkflowTests(unittest.TestCase):
             kernel._validate_phase2_handoff(idea_spec.input_artifacts)
 
             with self.assertRaisesRegex(ValidationError, "outside allowed"):
-                kernel._run_task_spec(RawReadingIdeaLead("IdeaLead"), idea_spec)
+                kernel._run_task_spec(EvidenceSmugglingIdeaLead("IdeaLead"), idea_spec)
 
 
 if __name__ == "__main__":

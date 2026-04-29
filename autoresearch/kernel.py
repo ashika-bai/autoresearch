@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from autoresearch.agents import IdeaLeadMockAgent, MockAgent, ResearchLeadMockAgent
-from autoresearch.artifacts import ArtifactStore
+from autoresearch.artifacts import ArtifactStore, RestrictedArtifactStore
 from autoresearch.ledger import append_record
 from autoresearch.plugins import (
     EvidenceChecker,
@@ -997,7 +997,10 @@ class RunControllerKernel:
                 "expected_artifacts": envelope.expected_artifacts,
             },
         )
-        result, staged, events = agent.run(envelope, self.store)
+        restricted_store = RestrictedArtifactStore(
+            self.store, envelope.task_id, envelope.input_artifacts
+        )
+        result, staged, events = agent.run(envelope, restricted_store)
         self._validate_agent_output(result, staged, events, envelope, agent)
         allowed_evidence = set(envelope.input_artifacts) | set(result.produced_artifacts)
         outside_evidence = sorted(set(result.evidence_ids) - allowed_evidence)
