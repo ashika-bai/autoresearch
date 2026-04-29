@@ -133,6 +133,53 @@ trust_level: unverified | weak | moderate | strong | disputed
 notes
 ```
 
+`EvidenceGraph` should bind claims, evidence, artifacts, and trust propagation rules:
+
+```text
+graph_id
+run_id
+source_claim_artifact_id
+evidence_artifact_ids
+evidence_records
+nodes
+edges
+```
+
+Each node should use this structure:
+
+```text
+node_id
+node_type: claim | evidence | artifact | source
+ref_id
+label
+status
+trust_level: unverified | weak | moderate | strong | disputed | none
+```
+
+Each edge should use this structure:
+
+```text
+edge_id
+from_node_id
+to_node_id
+edge_type: supports | disputes | cites | derived_from | requires_action
+claim_id
+evidence_id
+trust_level: unverified | weak | moderate | strong | disputed | none
+required_actions
+```
+
+Trust cascade is deterministic:
+
+- `supports` and `disputes` edges must reference an existing claim node and evidence node.
+- A support edge's `trust_level` must match the referenced `EvidenceRecord.trust_level`.
+- A claim's effective trust is the highest trust level among support edges for that claim, using `unverified < weak < moderate < strong`.
+- Any `disputes` edge with `trust_level` `disputed` makes the claim disputed regardless of support edges.
+- A source claim can have status `verified` only when the graph contains at least one support edge for that claim whose referenced evidence record has `trust_level` `moderate` or `strong`, and the claim has no disputed edge.
+- Claims without moderate or strong support must remain `proposed`, `low_confidence`, or `rejected`; disputed evidence must be represented by a disputed edge and preserved in synthesis unresolved issues.
+- `SourceClaim.evidence_ids` must match evidence IDs present in the graph for that claim.
+- `requires_action` edges preserve checker or reviewer actions and must be copied into the relevant lead synthesis artifact.
+
 `Hypothesis` should follow the v2 architecture:
 
 ```text
@@ -243,10 +290,20 @@ The Lead Synthesis Gate blocks accepted synthesis when:
 
 - a required synthesis artifact is missing from produced artifacts;
 - the synthesis artifact omits rejected artifacts, rejected claims, low-confidence findings, or checker `required_actions` from the accepted inputs;
-- the synthesis converts an unverified paper claim into a verified claim without strong evidence;
+- the synthesis converts a paper-derived source claim into a verified claim when `evidence_graph.json` has no support edge for that claim whose referenced `EvidenceRecord.trust_level` is `moderate` or `strong`, or when the claim has a disputed edge;
 - the synthesis artifact's `accepted_artifacts` or `rejected_artifacts` reference artifact IDs outside the task's committed input and output sets.
 
-The Phase 1 checker remains active. Phase 2 gates add stricter synthesis semantics; they do not replace checker validation.
+### Phase 2 Checker Coverage
+
+`evidence_checker` remains a basic artifact evidence checker. In Phase 2 it verifies only that `TaskResult.claims` are present in committed produced artifact content and that evidence artifact IDs are committed and readable. It does not validate graph topology, trust cascade, synthesis preservation, or cross-task hypothesis references.
+
+Phase 2 therefore adds deterministic checker contracts:
+
+- `phase2_graph_integrity_checker`: validates `source_claims.json` and `evidence_graph.json` against `SourceClaim`, `EvidenceRecord`, and `EvidenceGraph`; enforces graph node and edge references; enforces trust cascade; blocks paper-derived claims marked `verified` without moderate or strong supporting evidence.
+- `phase2_synthesis_integrity_checker`: validates `LeadSynthesisArtifact`; verifies accepted and rejected artifact references; verifies rejected claims, low-confidence findings, and checker `required_actions` are preserved.
+- `phase2_hypothesis_reference_checker`: validates `hypothesis_registry.json`, `mechanism_designs.json`, and `lead_synthesis/idea_synthesis.json`; verifies every hypothesis `evidence_for` and `evidence_against` claim reference exists in accepted ResearchLead `source_claims.json`; verifies mechanism designs reference existing hypotheses.
+
+The Phase 1 checker remains active where its semantics fit. Phase 2 checkers add stricter graph, synthesis, and cross-task reference semantics; they do not replace artifact commit validation or checker result validation.
 
 ## Data Flow
 
@@ -265,6 +322,8 @@ expected_artifacts:
   - lead_synthesis/research_synthesis.json
 checker_ids:
   - evidence_checker
+  - phase2_graph_integrity_checker
+  - phase2_synthesis_integrity_checker
 ```
 
 ResearchLead emits TaskEvents and returns a TaskResult. The kernel validates:
@@ -274,7 +333,9 @@ ResearchLead emits TaskEvents and returns a TaskResult. The kernel validates:
 - TaskResult produced artifacts match staged artifacts;
 - TaskResult event IDs match emitted event types;
 - TaskResult claims exist in committed artifact content;
-- checker output is valid and clean for acceptance;
+- evidence checker output is valid and clean for acceptance;
+- graph integrity checker output is valid and clean for acceptance;
+- synthesis integrity checker output is valid and clean for acceptance;
 - synthesis preserves required rejected, low-confidence, and required-action content.
 
 If accepted, `run_state.json` records the accepted ResearchLead handoff artifact IDs.
@@ -294,7 +355,8 @@ expected_artifacts:
   - mechanism_designs.json
   - lead_synthesis/idea_synthesis.json
 checker_ids:
-  - evidence_checker
+  - phase2_hypothesis_reference_checker
+  - phase2_synthesis_integrity_checker
 ```
 
 Before dispatch, the Handoff Gate validates accepted ResearchLead synthesis and committed input integrity. IdeaLead then produces its artifacts. The Lead Synthesis Gate validates the idea synthesis before the kernel accepts the task.
@@ -308,7 +370,8 @@ All Phase 2 failures are fail-closed:
 - Missing ResearchLead synthesis blocks IdeaLead dispatch.
 - Unaccepted ResearchLead synthesis blocks IdeaLead dispatch.
 - Raw ResearchLead artifact consumption blocks IdeaLead dispatch when synthesis is required.
-- Paper-derived claims marked `verified` without strong evidence block synthesis acceptance.
+- Paper-derived claims marked `verified` without moderate or strong supporting evidence in `evidence_graph.json`, or with a disputed edge, block synthesis acceptance.
+- Hypotheses referencing claim IDs not present in accepted ResearchLead `source_claims.json` block IdeaLead acceptance.
 - Missing rejected claims, low-confidence findings, or checker `required_actions` block synthesis acceptance.
 - Missing expected artifacts block task acceptance.
 - Artifact registry, committed path, or hash mismatch blocks dispatch or acceptance.
@@ -351,6 +414,8 @@ Schema tests:
 
 - `SourceClaim` rejects missing required fields.
 - `EvidenceRecord` rejects unsupported trust levels.
+- `EvidenceGraph` rejects edges that reference missing nodes.
+- `EvidenceGraph` rejects source claims marked `verified` when the graph lacks a moderate or strong support edge for that claim.
 - `Hypothesis` rejects unsupported source and status values.
 - `LeadSynthesisArtifact` preserves rejected claims, low-confidence findings, and checker required actions.
 
@@ -366,10 +431,12 @@ Kernel tests:
 - IdeaLead dispatch is blocked when research synthesis is missing.
 - IdeaLead dispatch is blocked when research synthesis is not accepted.
 - IdeaLead dispatch is blocked when it tries to consume raw ResearchLead output where synthesis is required.
-- Lead Synthesis Gate blocks unverified paper claims marked as verified without strong evidence.
+- Lead Synthesis Gate blocks paper-derived claims marked `verified` when `evidence_graph.json` lacks a moderate or strong support edge for that claim or includes a disputed edge for that claim.
 - Lead Synthesis Gate blocks synthesis that drops rejected claims.
 - Lead Synthesis Gate blocks synthesis that drops low-confidence findings.
 - Lead Synthesis Gate blocks synthesis that drops checker required actions.
+- Hypothesis reference checker blocks a hypothesis that references a claim ID absent from accepted ResearchLead `source_claims.json`.
+- Hypothesis reference checker blocks a mechanism design that references a missing hypothesis ID.
 - Accepted Phase 2 re-run returns cached terminal state only after artifact integrity checks pass.
 
 Verification commands:
