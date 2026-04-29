@@ -60,6 +60,32 @@ class RunControllerKernel:
             return self._run_phase1_task_with_checker_override(agent, checker)
         return self._run_task_spec(agent, self._phase1_task_spec(agent.agent_id))
 
+    def run_phase2_workflow(
+        self,
+        research_agent: ResearchLeadMockAgent | None = None,
+        idea_agent: IdeaLeadMockAgent | None = None,
+    ) -> dict[str, str]:
+        self._ensure_phase2_registries()
+        research_agent = research_agent or ResearchLeadMockAgent("ResearchLead")
+        idea_agent = idea_agent or IdeaLeadMockAgent("IdeaLead")
+
+        research = self._run_task_spec(
+            research_agent,
+            self._phase2_research_task_spec(),
+        )
+        if research["task_status"] != "ACCEPTED":
+            return {
+                "research_status": research["task_status"],
+                "idea_status": "BLOCKED",
+            }
+        idea_spec = self._phase2_idea_task_spec()
+        self._validate_phase2_handoff(idea_spec.input_artifacts)
+        idea = self._run_task_spec(idea_agent, idea_spec)
+        return {
+            "research_status": research["task_status"],
+            "idea_status": idea["task_status"],
+        }
+
     def _run_phase1_task_with_checker_override(
         self, agent: MockAgent, checker: EvidenceChecker
     ) -> dict[str, str]:
@@ -651,6 +677,28 @@ class RunControllerKernel:
                     f"TaskEvent.agent_id {event.agent_id!r} "
                     f"does not match agent.agent_id {agent.agent_id!r}"
                 )
+
+    def _validate_phase2_handoff(self, input_artifacts: list[str]) -> None:
+        required = "research-task:lead_synthesis/research_synthesis.json"
+        if required not in input_artifacts:
+            raise ValidationError("IdeaLead dispatch requires accepted research synthesis")
+        for artifact_id in input_artifacts:
+            if artifact_id != required:
+                raise ValidationError(
+                    f"IdeaLead attempted raw ResearchLead artifact consumption: {artifact_id!r}"
+                )
+        state = self._read_run_state_payload()
+        accepted_handoffs = set(state.get("accepted_handoffs", []))
+        if required not in accepted_handoffs:
+            raise ValidationError(
+                f"research synthesis {required!r} is committed but not accepted"
+            )
+        path = self.store.committed_path_for(required)
+        if path is None:
+            raise ValidationError(
+                f"research synthesis {required!r} is missing from artifact registry"
+            )
+        self.store.read_committed_json(path)
 
     def _validate_checker_result(
         self,

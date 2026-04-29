@@ -69,5 +69,86 @@ class Phase2WorkflowTests(unittest.TestCase):
                 kernel.run_task(ResearchLeadMockAgent("ResearchLead"))
 
 
+    def test_phase2_workflow_accepts_research_and_idea_synthesis(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            kernel = RunControllerKernel(run_dir, run_id="run-004")
+
+            outcome = kernel.run_phase2_workflow()
+
+            self.assertEqual(outcome["research_status"], "ACCEPTED")
+            self.assertEqual(outcome["idea_status"], "ACCEPTED")
+            registry = json.loads(
+                (run_dir / "artifact_registry.json").read_text(encoding="utf-8")
+            )
+            for artifact_id in [
+                "research-task:source_claims.json",
+                "research-task:evidence_graph.json",
+                "research-task:lead_synthesis/research_synthesis.json",
+                "idea-task:hypothesis_registry.json",
+                "idea-task:mechanism_designs.json",
+                "idea-task:lead_synthesis/idea_synthesis.json",
+            ]:
+                self.assertIn(artifact_id, registry)
+            run_state = json.loads(
+                (run_dir / "run_state.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(run_state["current_phase"], "phase2")
+            self.assertIn(
+                "research-task:lead_synthesis/research_synthesis.json",
+                run_state["accepted_handoffs"],
+            )
+            self.assertIn(
+                "idea-task:lead_synthesis/idea_synthesis.json",
+                run_state["accepted_handoffs"],
+            )
+
+    def test_handoff_gate_blocks_missing_research_synthesis(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-005")
+            kernel._ensure_phase2_registries()
+
+            with self.assertRaisesRegex(ValidationError, "research synthesis"):
+                kernel._validate_phase2_handoff([])
+
+    def test_handoff_gate_blocks_raw_research_artifact(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-006")
+            kernel._ensure_phase2_registries()
+
+            with self.assertRaisesRegex(ValidationError, "raw ResearchLead"):
+                kernel._validate_phase2_handoff([
+                    "research-task:lead_synthesis/research_synthesis.json",
+                    "research-task:source_claims.json",
+                ])
+
+    def test_handoff_gate_blocks_unaccepted_synthesis(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-007")
+            kernel._ensure_phase2_registries()
+            staged = kernel.store.stage_json(
+                "research-task",
+                "lead_synthesis/research_synthesis.json",
+                {"claims": ["research-synthesis-accepted"], "lead_synthesis": {}},
+            )
+            committed = kernel.store.commit(staged)
+
+            with self.assertRaisesRegex(ValidationError, "not accepted"):
+                kernel._validate_phase2_handoff([committed.artifact_id])
+
+    def test_phase2_rerun_returns_cached_terminal_states(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            kernel = RunControllerKernel(run_dir, run_id="run-008")
+            first = kernel.run_phase2_workflow()
+            ledger_before = (run_dir / "task_ledger.jsonl").read_text(encoding="utf-8")
+
+            second = kernel.run_phase2_workflow()
+            ledger_after = (run_dir / "task_ledger.jsonl").read_text(encoding="utf-8")
+
+            self.assertEqual(first, second)
+            self.assertEqual(ledger_before, ledger_after)
+
+
 if __name__ == "__main__":
     unittest.main()
