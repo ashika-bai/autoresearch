@@ -909,15 +909,11 @@ class Phase1ClosedLoopTests(unittest.TestCase):
     def test_missing_registry_in_existing_run_is_rejected(self):
         """Re-init on existing run with missing registry must fail."""
         with tempfile.TemporaryDirectory() as tmp:
-            # First, create a normal run to establish state
             kernel1 = RunControllerKernel(Path(tmp), run_id="run-028")
             kernel1.run_task(MockAgent("MockAgent", supported=True))
-            # Now task_ledger.jsonl and artifact_registry.json exist
 
-            # Delete a registry file
             (Path(tmp) / "plugin_registry.json").unlink()
 
-            # Re-init must detect existing run and refuse
             with self.assertRaises(ValidationError) as ctx:
                 RunControllerKernel(Path(tmp), run_id="run-028-reinit")
             self.assertIn("plugin_registry.json", str(ctx.exception))
@@ -933,6 +929,30 @@ class Phase1ClosedLoopTests(unittest.TestCase):
             with self.assertRaises(ValidationError) as ctx:
                 RunControllerKernel(Path(tmp), run_id="run-029-reinit")
             self.assertIn("checker_registry.json", str(ctx.exception))
+
+    def test_missing_ledger_in_existing_run_is_rejected(self):
+        """Re-init on existing run with missing ledger must fail."""
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel1 = RunControllerKernel(Path(tmp), run_id="run-030")
+            kernel1.run_task(MockAgent("MockAgent", supported=True))
+
+            (Path(tmp) / "task_ledger.jsonl").unlink()
+
+            with self.assertRaises(ValidationError) as ctx:
+                RunControllerKernel(Path(tmp), run_id="run-030-reinit")
+            self.assertIn("task_ledger.jsonl", str(ctx.exception))
+
+    def test_missing_artifact_registry_in_existing_run_is_rejected(self):
+        """Re-init on existing run with missing artifact_registry must fail."""
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel1 = RunControllerKernel(Path(tmp), run_id="run-031")
+            kernel1.run_task(MockAgent("MockAgent", supported=True))
+
+            (Path(tmp) / "artifact_registry.json").unlink()
+
+            with self.assertRaises(ValidationError) as ctx:
+                RunControllerKernel(Path(tmp), run_id="run-031-reinit")
+            self.assertIn("artifact_registry.json", str(ctx.exception))
 
 
 if __name__ == "__main__":

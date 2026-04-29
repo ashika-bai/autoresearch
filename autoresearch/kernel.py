@@ -240,15 +240,22 @@ class RunControllerKernel:
         manifest = self.run_dir / "run_manifest.md"
         plugin_registry = self.run_dir / "plugin_registry.json"
         checker_registry = self.run_dir / "checker_registry.json"
+        artifact_registry = self.run_dir / "artifact_registry.json"
+        task_ledger = self.run_dir / "task_ledger.jsonl"
 
         if has_state:
-            if not plugin_registry.exists():
+            missing = []
+            for path in [
+                plugin_registry,
+                checker_registry,
+                artifact_registry,
+                task_ledger,
+            ]:
+                if not path.exists():
+                    missing.append(str(path.relative_to(self.run_dir)))
+            if missing:
                 raise ValidationError(
-                    "plugin_registry.json is missing from existing run"
-                )
-            if not checker_registry.exists():
-                raise ValidationError(
-                    "checker_registry.json is missing from existing run"
+                    f"existing run is missing files: {', '.join(missing)}"
                 )
             return
 
