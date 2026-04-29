@@ -592,3 +592,459 @@ class RunState:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+SOURCE_TYPES = {"paper", "code", "experiment", "review", "user_input"}
+TRUST_LEVELS = {"unverified", "weak", "moderate", "strong", "disputed"}
+GRAPH_TRUST_LEVELS = TRUST_LEVELS | {"none"}
+TRUST_ORDER = {"unverified": 0, "weak": 1, "moderate": 2, "strong": 3}
+
+
+def require_unique(values: list[str], object_name: str) -> None:
+    seen: set[str] = set()
+    duplicates: list[str] = []
+    for value in values:
+        if value in seen:
+            duplicates.append(value)
+        seen.add(value)
+    if duplicates:
+        raise ValidationError(
+            f"{object_name} contains duplicate ids: {', '.join(sorted(set(duplicates)))}"
+        )
+
+
+@dataclass(frozen=True)
+class SourceClaim:
+    claim_id: str
+    source_id: str
+    source_type: str
+    statement: str
+    status: str
+    evidence_ids: list[str]
+    required_actions: list[str]
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "SourceClaim":
+        require_keys(
+            data,
+            [
+                "claim_id",
+                "source_id",
+                "source_type",
+                "statement",
+                "status",
+                "evidence_ids",
+                "required_actions",
+            ],
+            "SourceClaim",
+        )
+        source_type = require_literal(data["source_type"], SOURCE_TYPES, "SourceClaim.source_type")
+        status = require_literal(
+            data["status"],
+            {"proposed", "rejected", "low_confidence", "verified"},
+            "SourceClaim.status",
+        )
+        return cls(
+            claim_id=str(data["claim_id"]),
+            source_id=str(data["source_id"]),
+            source_type=source_type,
+            statement=str(data["statement"]),
+            status=status,
+            evidence_ids=list(data["evidence_ids"]),
+            required_actions=list(data["required_actions"]),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class EvidenceRecord:
+    evidence_id: str
+    source_type: str
+    artifact_id: str
+    claim_ids: list[str]
+    trust_level: str
+    notes: list[str]
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "EvidenceRecord":
+        require_keys(
+            data,
+            ["evidence_id", "source_type", "artifact_id", "claim_ids", "trust_level", "notes"],
+            "EvidenceRecord",
+        )
+        source_type = require_literal(data["source_type"], SOURCE_TYPES, "EvidenceRecord.source_type")
+        trust_level = require_literal(data["trust_level"], TRUST_LEVELS, "EvidenceRecord.trust_level")
+        return cls(
+            evidence_id=str(data["evidence_id"]),
+            source_type=source_type,
+            artifact_id=str(data["artifact_id"]),
+            claim_ids=list(data["claim_ids"]),
+            trust_level=trust_level,
+            notes=list(data["notes"]),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class EvidenceGraphNode:
+    node_id: str
+    node_type: str
+    ref_id: str
+    label: str
+    status: str
+    trust_level: str
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "EvidenceGraphNode":
+        require_keys(
+            data,
+            ["node_id", "node_type", "ref_id", "label", "status", "trust_level"],
+            "EvidenceGraphNode",
+        )
+        node_type = require_literal(
+            data["node_type"],
+            {"claim", "evidence", "artifact", "source"},
+            "EvidenceGraphNode.node_type",
+        )
+        trust_level = require_literal(
+            data["trust_level"],
+            GRAPH_TRUST_LEVELS,
+            "EvidenceGraphNode.trust_level",
+        )
+        return cls(
+            node_id=str(data["node_id"]),
+            node_type=node_type,
+            ref_id=str(data["ref_id"]),
+            label=str(data["label"]),
+            status=str(data["status"]),
+            trust_level=trust_level,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class EvidenceGraphEdge:
+    edge_id: str
+    from_node_id: str
+    to_node_id: str
+    edge_type: str
+    claim_id: str
+    evidence_id: str
+    trust_level: str
+    required_actions: list[str]
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "EvidenceGraphEdge":
+        require_keys(
+            data,
+            [
+                "edge_id",
+                "from_node_id",
+                "to_node_id",
+                "edge_type",
+                "claim_id",
+                "evidence_id",
+                "trust_level",
+                "required_actions",
+            ],
+            "EvidenceGraphEdge",
+        )
+        edge_type = require_literal(
+            data["edge_type"],
+            {"supports", "disputes", "cites", "derived_from", "requires_action"},
+            "EvidenceGraphEdge.edge_type",
+        )
+        trust_level = require_literal(
+            data["trust_level"],
+            GRAPH_TRUST_LEVELS,
+            "EvidenceGraphEdge.trust_level",
+        )
+        return cls(
+            edge_id=str(data["edge_id"]),
+            from_node_id=str(data["from_node_id"]),
+            to_node_id=str(data["to_node_id"]),
+            edge_type=edge_type,
+            claim_id=str(data["claim_id"]),
+            evidence_id=str(data["evidence_id"]),
+            trust_level=trust_level,
+            required_actions=list(data["required_actions"]),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class EvidenceGraph:
+    graph_id: str
+    run_id: str
+    source_claim_artifact_id: str
+    evidence_artifact_ids: list[str]
+    evidence_records: list[EvidenceRecord]
+    nodes: list[EvidenceGraphNode]
+    edges: list[EvidenceGraphEdge]
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "EvidenceGraph":
+        require_keys(
+            data,
+            [
+                "graph_id",
+                "run_id",
+                "source_claim_artifact_id",
+                "evidence_artifact_ids",
+                "evidence_records",
+                "nodes",
+                "edges",
+            ],
+            "EvidenceGraph",
+        )
+        records = [EvidenceRecord.from_dict(item) for item in data["evidence_records"]]
+        nodes = [EvidenceGraphNode.from_dict(item) for item in data["nodes"]]
+        edges = [EvidenceGraphEdge.from_dict(item) for item in data["edges"]]
+        require_unique([node.node_id for node in nodes], "EvidenceGraph.nodes")
+        require_unique([edge.edge_id for edge in edges], "EvidenceGraph.edges")
+        graph = cls(
+            graph_id=str(data["graph_id"]),
+            run_id=str(data["run_id"]),
+            source_claim_artifact_id=str(data["source_claim_artifact_id"]),
+            evidence_artifact_ids=list(data["evidence_artifact_ids"]),
+            evidence_records=records,
+            nodes=nodes,
+            edges=edges,
+        )
+        graph.validate_trust_cascade()
+        return graph
+
+    def validate_trust_cascade(self) -> None:
+        nodes_by_id = {node.node_id: node for node in self.nodes}
+        evidence_by_id = {record.evidence_id: record for record in self.evidence_records}
+        support_by_claim: dict[str, list[EvidenceGraphEdge]] = {}
+        disputed_claims: set[str] = set()
+
+        for edge in self.edges:
+            if edge.from_node_id not in nodes_by_id:
+                raise ValidationError(f"EvidenceGraph edge {edge.edge_id!r} references missing graph node {edge.from_node_id!r}")
+            if edge.to_node_id not in nodes_by_id:
+                raise ValidationError(f"EvidenceGraph edge {edge.edge_id!r} references missing graph node {edge.to_node_id!r}")
+            if edge.edge_type in {"supports", "disputes"}:
+                if edge.evidence_id not in evidence_by_id:
+                    raise ValidationError(f"EvidenceGraph edge {edge.edge_id!r} references missing evidence {edge.evidence_id!r}")
+                record = evidence_by_id[edge.evidence_id]
+                if edge.claim_id not in record.claim_ids:
+                    raise ValidationError(f"EvidenceGraph edge {edge.edge_id!r} claim_id is not covered by evidence {edge.evidence_id!r}")
+                if edge.edge_type == "supports" and edge.trust_level != record.trust_level:
+                    raise ValidationError(f"EvidenceGraph support edge {edge.edge_id!r} trust_level does not match evidence record")
+                if edge.edge_type == "supports":
+                    support_by_claim.setdefault(edge.claim_id, []).append(edge)
+                if edge.edge_type == "disputes" and edge.trust_level == "disputed":
+                    disputed_claims.add(edge.claim_id)
+
+        for node in self.nodes:
+            if node.node_type != "claim" or node.status != "verified":
+                continue
+            support_edges = support_by_claim.get(node.ref_id, [])
+            has_moderate_support = any(
+                edge.trust_level in {"moderate", "strong"}
+                for edge in support_edges
+            )
+            if not has_moderate_support or node.ref_id in disputed_claims:
+                raise ValidationError(
+                    f"EvidenceGraph verified claim {node.ref_id!r} lacks moderate or strong undisputed support"
+                )
+
+    def evidence_ids_for_claim(self, claim_id: str) -> list[str]:
+        return [
+            edge.evidence_id
+            for edge in self.edges
+            if edge.claim_id == claim_id and edge.evidence_id
+        ]
+
+    def required_actions(self) -> list[str]:
+        actions: list[str] = []
+        for edge in self.edges:
+            actions.extend(edge.required_actions)
+        return actions
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "graph_id": self.graph_id,
+            "run_id": self.run_id,
+            "source_claim_artifact_id": self.source_claim_artifact_id,
+            "evidence_artifact_ids": self.evidence_artifact_ids,
+            "evidence_records": [record.to_dict() for record in self.evidence_records],
+            "nodes": [node.to_dict() for node in self.nodes],
+            "edges": [edge.to_dict() for edge in self.edges],
+        }
+
+
+@dataclass(frozen=True)
+class Hypothesis:
+    hypothesis_id: str
+    statement: str
+    source: str
+    expected_mechanism: str
+    novelty_claim: str
+    testable_predictions: list[str]
+    minimal_experiment: str
+    falsification_criteria: list[str]
+    evidence_for: list[str]
+    evidence_against: list[str]
+    status: str
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "Hypothesis":
+        require_keys(
+            data,
+            [
+                "hypothesis_id",
+                "statement",
+                "source",
+                "expected_mechanism",
+                "novelty_claim",
+                "testable_predictions",
+                "minimal_experiment",
+                "falsification_criteria",
+                "evidence_for",
+                "evidence_against",
+                "status",
+            ],
+            "Hypothesis",
+        )
+        source = require_literal(
+            data["source"],
+            {"paper", "combination", "first_principles", "failure_analysis", "user_hint"},
+            "Hypothesis.source",
+        )
+        status = require_literal(
+            data["status"],
+            {"proposed", "testing", "supported", "falsified", "abandoned", "low_confidence", "rejected"},
+            "Hypothesis.status",
+        )
+        return cls(
+            hypothesis_id=str(data["hypothesis_id"]),
+            statement=str(data["statement"]),
+            source=source,
+            expected_mechanism=str(data["expected_mechanism"]),
+            novelty_claim=str(data["novelty_claim"]),
+            testable_predictions=list(data["testable_predictions"]),
+            minimal_experiment=str(data["minimal_experiment"]),
+            falsification_criteria=list(data["falsification_criteria"]),
+            evidence_for=list(data["evidence_for"]),
+            evidence_against=list(data["evidence_against"]),
+            status=status,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class MechanismDesign:
+    mechanism_id: str
+    hypothesis_id: str
+    description: str
+    design_steps: list[str]
+    required_inputs: list[str]
+    expected_outputs: list[str]
+    falsification_checks: list[str]
+    risks: list[str]
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "MechanismDesign":
+        require_keys(
+            data,
+            [
+                "mechanism_id",
+                "hypothesis_id",
+                "description",
+                "design_steps",
+                "required_inputs",
+                "expected_outputs",
+                "falsification_checks",
+                "risks",
+            ],
+            "MechanismDesign",
+        )
+        return cls(
+            mechanism_id=str(data["mechanism_id"]),
+            hypothesis_id=str(data["hypothesis_id"]),
+            description=str(data["description"]),
+            design_steps=list(data["design_steps"]),
+            required_inputs=list(data["required_inputs"]),
+            expected_outputs=list(data["expected_outputs"]),
+            falsification_checks=list(data["falsification_checks"]),
+            risks=list(data["risks"]),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class LeadSynthesisArtifact:
+    run_id: str
+    lead_id: str
+    phase: str
+    input_task_ids: list[str]
+    accepted_artifacts: list[str]
+    rejected_artifacts: list[str]
+    claims: list[str]
+    assumptions: list[str]
+    unresolved_issues: list[str]
+    downstream_requirements: list[str]
+    recommended_next_tasks: list[str]
+    reviewer_notes: list[str]
+    rejected_claims: list[str]
+    low_confidence_findings: list[str]
+    checker_required_actions: list[str]
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "LeadSynthesisArtifact":
+        require_keys(
+            data,
+            [
+                "run_id",
+                "lead_id",
+                "phase",
+                "input_task_ids",
+                "accepted_artifacts",
+                "rejected_artifacts",
+                "claims",
+                "assumptions",
+                "unresolved_issues",
+                "downstream_requirements",
+                "recommended_next_tasks",
+                "reviewer_notes",
+                "rejected_claims",
+                "low_confidence_findings",
+                "checker_required_actions",
+            ],
+            "LeadSynthesisArtifact",
+        )
+        return cls(
+            run_id=str(data["run_id"]),
+            lead_id=str(data["lead_id"]),
+            phase=str(data["phase"]),
+            input_task_ids=list(data["input_task_ids"]),
+            accepted_artifacts=list(data["accepted_artifacts"]),
+            rejected_artifacts=list(data["rejected_artifacts"]),
+            claims=list(data["claims"]),
+            assumptions=list(data["assumptions"]),
+            unresolved_issues=list(data["unresolved_issues"]),
+            downstream_requirements=list(data["downstream_requirements"]),
+            recommended_next_tasks=list(data["recommended_next_tasks"]),
+            reviewer_notes=list(data["reviewer_notes"]),
+            rejected_claims=list(data["rejected_claims"]),
+            low_confidence_findings=list(data["low_confidence_findings"]),
+            checker_required_actions=list(data["checker_required_actions"]),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
