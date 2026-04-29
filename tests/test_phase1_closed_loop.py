@@ -610,6 +610,100 @@ class Phase1ClosedLoopTests(unittest.TestCase):
                 )
             self.assertIn("task_event_ids", str(ctx.exception))
 
+    # --- Checker result validation tests (Fix U) ---
+
+    def test_checker_result_with_wrong_checker_id_is_rejected(self):
+        """CheckerResult.checker_id must match CheckerInput.checker_id."""
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-022")
+            fake_checker = EvidenceChecker("1.0.0")
+            agent = MockAgent("MockAgent", supported=True)
+
+            # Monkey-patch run to use injected checker that returns forged result
+            def fake_run(checker_input, store=None):
+                from autoresearch.schemas import CheckerResult
+                return CheckerResult(
+                    checker_id="wrong_checker",
+                    checker_version="1.0.0",
+                    run_id=checker_input.run_id,
+                    task_id=checker_input.task_id,
+                    input_hash="abc123",
+                    execution_status="completed",
+                    finding_status="pass",
+                    severity="info",
+                    failure_policy="block",
+                    affected_claims=[],
+                    evidence_ids=checker_input.evidence_ids,
+                    artifact_ids=checker_input.produced_artifacts,
+                    findings=[],
+                    required_actions=[],
+                    reviewer_required=False,
+                )
+
+            fake_checker.run = fake_run
+            with self.assertRaises(ValidationError) as ctx:
+                kernel.run_task(agent, checker=fake_checker)
+            self.assertIn("checker_id", str(ctx.exception))
+
+    def test_checker_result_with_wrong_run_id_is_rejected(self):
+        """CheckerResult.run_id must match CheckerInput.run_id."""
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel = RunControllerKernel(Path(tmp), run_id="run-023")
+            fake_checker = EvidenceChecker("1.0.0")
+            agent = MockAgent("MockAgent", supported=True)
+
+            def fake_run(checker_input, store=None):
+                from autoresearch.schemas import CheckerResult
+                return CheckerResult(
+                    checker_id=checker_input.checker_id,
+                    checker_version="1.0.0",
+                    run_id="other-run",
+                    task_id=checker_input.task_id,
+                    input_hash="abc123",
+                    execution_status="completed",
+                    finding_status="pass",
+                    severity="info",
+                    failure_policy="block",
+                    affected_claims=[],
+                    evidence_ids=checker_input.evidence_ids,
+                    artifact_ids=checker_input.produced_artifacts,
+                    findings=[],
+                    required_actions=[],
+                    reviewer_required=False,
+                )
+
+            fake_checker.run = fake_run
+            with self.assertRaises(ValidationError) as ctx:
+                kernel.run_task(agent, checker=fake_checker)
+            self.assertIn("run_id", str(ctx.exception))
+
+    # --- decision_from_checker inconclusive test (Fix V) ---
+
+    def test_inconclusive_with_block_policy_is_blocked(self):
+        """inconclusive finding with failure_policy=block must block."""
+        from autoresearch.schemas import CheckerResult as CR
+        from autoresearch.plugins import decision_from_checker
+
+        result = CR(
+            checker_id="evidence_checker",
+            checker_version="1.0.0",
+            run_id="run-001",
+            task_id="task-001",
+            input_hash="abc",
+            execution_status="completed",
+            finding_status="inconclusive",
+            severity="critical",
+            failure_policy="block",
+            affected_claims=["claim-001"],
+            evidence_ids=[],
+            artifact_ids=[],
+            findings=["cannot determine"],
+            required_actions=["review manually"],
+            reviewer_required=True,
+        )
+        decision = decision_from_checker(result)
+        self.assertEqual(decision.decision, "block")
+
 
 if __name__ == "__main__":
     unittest.main()

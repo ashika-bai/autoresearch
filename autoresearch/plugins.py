@@ -196,13 +196,17 @@ def decision_from_checker(
     result: CheckerResult,
     plugin_id: str = "checker_plugin",
 ) -> PluginDecision:
-    if (
-        result.finding_status in {"blocking", "critical"}
-        or result.execution_status != "completed"
-    ):
+    if result.execution_status != "completed":
         decision = "block"
-    else:
+    elif result.finding_status == "pass":
         decision = "pass"
+    elif result.failure_policy == "block":
+        decision = "block"
+    elif result.finding_status == "warning":
+        decision = "warn"
+    else:
+        # inconclusive, blocking, critical with non-block failure_policy
+        decision = "block"
     return PluginDecision(
         plugin_id=plugin_id,
         hook="after_task_submission",

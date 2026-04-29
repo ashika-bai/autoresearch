@@ -24,7 +24,7 @@ from autoresearch.schemas import (
 
 class RunControllerKernel:
     def __init__(self, run_dir: Path, run_id: str):
-        self.run_dir = run_dir
+        self.run_dir = run_dir.resolve()
         self.run_id = run_id
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self.ledger_path = self.run_dir / "task_ledger.jsonl"
@@ -100,6 +100,8 @@ class RunControllerKernel:
                 checker_input, store=self.store
             )
         append_checker_result(self.checker_results_path, checker_result)
+        self._validate_checker_result(checker_result, checker_input, checker_specs)
+
         evidence_spec = checker_specs.get("evidence_checker")
         owner_plugin_id = (
             evidence_spec.owner_plugin_id
@@ -386,6 +388,46 @@ class RunControllerKernel:
                 raise ValidationError(
                     f"TaskEvent.agent_id {event.agent_id!r} "
                     f"does not match agent.agent_id {agent.agent_id!r}"
+                )
+
+    def _validate_checker_result(
+        self,
+        result,
+        checker_input: CheckerInput,
+        checker_specs: dict[str, "CheckerSpec"],
+    ) -> None:
+        if result.checker_id != checker_input.checker_id:
+            raise ValidationError(
+                f"CheckerResult.checker_id {result.checker_id!r} "
+                f"does not match CheckerInput.checker_id "
+                f"{checker_input.checker_id!r}"
+            )
+        if result.run_id != checker_input.run_id:
+            raise ValidationError(
+                f"CheckerResult.run_id {result.run_id!r} "
+                f"does not match CheckerInput.run_id "
+                f"{checker_input.run_id!r}"
+            )
+        if result.task_id != checker_input.task_id:
+            raise ValidationError(
+                f"CheckerResult.task_id {result.task_id!r} "
+                f"does not match CheckerInput.task_id "
+                f"{checker_input.task_id!r}"
+            )
+        spec = checker_specs.get(checker_input.checker_id)
+        if spec is not None:
+            if result.failure_policy != spec.on_execution_failure:
+                raise ValidationError(
+                    f"CheckerResult.failure_policy "
+                    f"{result.failure_policy!r} does not match "
+                    f"CheckerSpec.on_execution_failure "
+                    f"{spec.on_execution_failure!r}"
+                )
+            if result.checker_version != spec.version:
+                raise ValidationError(
+                    f"CheckerResult.checker_version "
+                    f"{result.checker_version!r} does not match "
+                    f"CheckerSpec.version {spec.version!r}"
                 )
 
     def _write_run_state(self, task_status: str) -> None:
