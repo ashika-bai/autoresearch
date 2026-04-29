@@ -904,6 +904,36 @@ class Phase1ClosedLoopTests(unittest.TestCase):
                 "kernel must detect claim not in committed artifact"
             )
 
+    # --- Existing run re-init test (Fix EE) ---
+
+    def test_missing_registry_in_existing_run_is_rejected(self):
+        """Re-init on existing run with missing registry must fail."""
+        with tempfile.TemporaryDirectory() as tmp:
+            # First, create a normal run to establish state
+            kernel1 = RunControllerKernel(Path(tmp), run_id="run-028")
+            kernel1.run_task(MockAgent("MockAgent", supported=True))
+            # Now task_ledger.jsonl and artifact_registry.json exist
+
+            # Delete a registry file
+            (Path(tmp) / "plugin_registry.json").unlink()
+
+            # Re-init must detect existing run and refuse
+            with self.assertRaises(ValidationError) as ctx:
+                RunControllerKernel(Path(tmp), run_id="run-028-reinit")
+            self.assertIn("plugin_registry.json", str(ctx.exception))
+
+    def test_missing_checker_registry_in_existing_run_is_rejected(self):
+        """Re-init on existing run with missing checker registry must fail."""
+        with tempfile.TemporaryDirectory() as tmp:
+            kernel1 = RunControllerKernel(Path(tmp), run_id="run-029")
+            kernel1.run_task(MockAgent("MockAgent", supported=True))
+
+            (Path(tmp) / "checker_registry.json").unlink()
+
+            with self.assertRaises(ValidationError) as ctx:
+                RunControllerKernel(Path(tmp), run_id="run-029-reinit")
+            self.assertIn("checker_registry.json", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

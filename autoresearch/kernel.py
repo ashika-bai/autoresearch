@@ -30,8 +30,8 @@ class RunControllerKernel:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self.ledger_path = self.run_dir / "task_ledger.jsonl"
         self.checker_results_path = self.run_dir / "checker_results.jsonl"
-        self.store = ArtifactStore(run_dir)
         self._write_bootstrap_files()
+        self.store = ArtifactStore(self.run_dir)
 
     def run_task(
         self,
@@ -125,12 +125,23 @@ class RunControllerKernel:
                 result.claims, committed
             )
             if missing:
+                from autoresearch.artifacts import sha256_text
+
+                gate_input = json.dumps(
+                    {
+                        "claims": result.claims,
+                        "artifact_ids": [
+                            a.artifact_id for a in committed
+                        ],
+                    },
+                    sort_keys=True,
+                )
                 gate_result = CheckerResult(
                     checker_id="kernel.evidence_gate",
                     checker_version="0.7.0",
                     run_id=self.run_id,
                     task_id=result.task_id,
-                    input_hash="",
+                    input_hash=sha256_text(gate_input),
                     execution_status="completed",
                     finding_status="blocking",
                     severity="blocking",
@@ -215,12 +226,35 @@ class RunControllerKernel:
             deadline=None,
         )
 
+    def _run_has_existing_state(self) -> bool:
+        markers = [
+            self.run_dir / "run_manifest.md",
+            self.run_dir / "task_ledger.jsonl",
+            self.run_dir / "artifact_registry.json",
+            self.run_dir / "run_state.json",
+        ]
+        return any(m.exists() for m in markers)
+
     def _write_bootstrap_files(self) -> None:
+        has_state = self._run_has_existing_state()
         manifest = self.run_dir / "run_manifest.md"
+        plugin_registry = self.run_dir / "plugin_registry.json"
+        checker_registry = self.run_dir / "checker_registry.json"
+
+        if has_state:
+            if not plugin_registry.exists():
+                raise ValidationError(
+                    "plugin_registry.json is missing from existing run"
+                )
+            if not checker_registry.exists():
+                raise ValidationError(
+                    "checker_registry.json is missing from existing run"
+                )
+            return
+
         if not manifest.exists():
             manifest.write_text("# Phase 1 Run\n", encoding="utf-8")
 
-        plugin_registry = self.run_dir / "plugin_registry.json"
         if not plugin_registry.exists():
             plugin_spec = PluginSpec(
                 plugin_id="checker_plugin",
@@ -239,7 +273,6 @@ class RunControllerKernel:
                 encoding="utf-8",
             )
 
-        checker_registry = self.run_dir / "checker_registry.json"
         if not checker_registry.exists():
             checker_spec = CheckerSpec(
                 checker_id="evidence_checker",
